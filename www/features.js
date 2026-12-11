@@ -146,4 +146,14 @@ scan = async function () {
   timer = setInterval(tick, 600);
 };
 addEventListener('pagehide', stopCamera);
+const ICONS = {Dashboard:'🏠', Results:'📊', Verify:'✅', Scan:'📷', Surveys:'📝', Users:'👥', Activity:'🕘', Account:'👤', 'Log out':'🚪'};
+new MutationObserver(() => $$('nav button').forEach(b => b.dataset.i = ICONS[b.textContent])).observe($('nav'), {childList:true});
+const baseDashboard = dashboard;
+dashboard = async function () {
+  await baseDashboard();
+  const go = n => $$('nav button').find(b => b.textContent === n);
+  const acts = [['Scan', 'Scan sheets'], ['Surveys', 'New survey'], ['Results', 'View results']].filter(([n]) => go(n));
+  main.querySelector('h2').outerHTML = `<section class="hero"><h2>Dashboard</h2><p>${esc(me.email)}</p>${acts.map(([n,t]) => `<button data-go="${n}">${t}</button>`).join('')}</section>`;
+  $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go).click());
+};
 start();

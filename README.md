@@ -19,5 +19,3 @@ A new database needs `schema.sql` run once.
 - **Users**: search, confirm before making an admin, cannot change your own role.
 - **Activity** page (admin) and **Account** page (change password). Login has Forgot password.
 
-## Camera permission (Android app)
-Continuous scanning in the APK needs `<uses-permission android:name="android.permission.CAMERA" />` in AndroidManifest.xml (add it in your build workflow).
