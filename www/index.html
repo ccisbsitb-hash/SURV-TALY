@@ -1,64 +1,8 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Survey Tally</title>
-<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&display=swap" rel="stylesheet">
-<style>
-:root{--navy:#041d4f;--blue:#0356dc;--line:#dbe3f1;--paper:#f5f7fb;--ok:#17734a;--warn:#c77700}
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.5 "Public Sans",system-ui,sans-serif;background:var(--paper);color:var(--navy)}
-header{position:sticky;top:0;z-index:2;background:var(--navy);color:#fff;padding:env(safe-area-inset-top) 14px 0}
-.brand{display:flex;gap:10px;align-items:center;padding:10px 0;font-weight:800;font-size:18px}.brand img{width:40px;height:40px;background:#fff;border-radius:50%;padding:3px}
-nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:10px}
-nav button{background:none;color:#cfdcf7;white-space:nowrap;border-radius:99px;padding:7px 14px}
-nav button::before{content:"";display:inline-block;width:9px;height:9px;border:2px solid currentColor;border-radius:50%;margin-right:7px}
-nav button.on{background:#fff;color:var(--navy)}nav button.on::before{background:var(--blue);border-color:var(--blue)}
-main{max-width:920px;margin:auto;padding:18px 14px 40px}
-section{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:12px;overflow-x:auto}
-h2{font-size:26px;margin:0 0 12px;letter-spacing:-.02em}h3{margin:0 0 10px}
-input,select,textarea,button{font:inherit;padding:11px 14px;margin:4px 0;border:1px solid #c3cde2;border-radius:9px;max-width:100%}
-input[type=checkbox],input[type=radio]{margin-right:8px;accent-color:var(--blue)}
-button{background:var(--blue);border-color:transparent;color:#fff;font-weight:600;cursor:pointer}button:disabled{opacity:.55}
-:focus-visible{outline:3px solid #7fb0ff;outline-offset:2px}
-button.ghost,.tabs button{background:#fff;color:var(--navy);border:1px solid #c3cde2}button.danger{background:#b42318}
-textarea{width:100%}label{display:block}img,video{max-width:100%;border-radius:10px}
-video{width:100%;max-height:60vh;background:#000}
-.bar{height:10px;background:var(--blue);border-radius:9px;margin:4px 0 10px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.stats section{border-top:4px solid var(--blue)}.stats b{display:block;font-size:34px;font-variant-numeric:tabular-nums}
-.login{max-width:360px;margin:24px auto;text-align:center}.login img{width:170px}.login input,.login button{width:100%}
-.flag{border-left:6px solid var(--warn)}#print{display:none}
-.row,.tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.tabs{margin-bottom:12px}.tabs button.on{background:var(--blue);color:#fff}
-.muted{color:#56678a}small{font-size:13px}
-.tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}td.clip{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.edit{border:2px solid var(--blue)}.qrow{padding:8px 0;border-bottom:1px solid var(--line)}.qrow label{display:inline-block;margin-right:14px}
-details{margin:8px 0}summary{cursor:pointer;font-weight:600}
-.spark{display:flex;gap:4px;align-items:flex-end;height:120px}.spark div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}.spark i{display:block;width:100%;background:var(--blue);border-radius:4px 4px 0 0;min-height:2px}.spark small{font-size:10px}
-.log{padding:8px 0;border-bottom:1px solid var(--line)}.dup{color:#b42318;font-weight:700}.good{color:var(--ok)}
-pre{white-space:pre-wrap;margin:4px 0 0;font:13px/1.4 system-ui;background:var(--paper);padding:8px;border-radius:8px}
-#preview svg{width:100%;border:1px solid var(--line);margin-top:8px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 18px;border-radius:24px;z-index:9}
-@media print{header,main{display:none}#print{display:block}#print svg{width:100%;page-break-after:always}}
-/* v2 */
-body{background:linear-gradient(#e4ecfb,#f5f7fb 320px) no-repeat,#f5f7fb;min-height:100vh}
-header{background:linear-gradient(120deg,#041d4f,#0a3a94)}
-section{border-radius:18px;box-shadow:0 8px 24px #041d4f0f}
-input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea{background:#fbfcff}
-input[type=file]{width:100%;border:2px dashed #b4c3e4;background:#f5f8ff;padding:14px}
-button{min-height:44px;border-radius:12px}button:active{transform:scale(.98)}
-.hero{background:linear-gradient(120deg,#0356dc,#041d4f);color:#fff;border:0;padding:22px}.hero h2{margin:0 0 4px}.hero p{margin:0 0 12px;color:#d6e2ff}
-.hero button{background:#fff;color:var(--navy);margin-right:8px}
-.stats section{margin:0}.stats{margin-bottom:12px}
-nav button::before{content:attr(data-i);width:auto;height:auto;border:0;margin-right:6px}nav button.on::before{background:none}
-@media(max-width:899px){
-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:5}
-nav button{color:var(--navy);display:flex;flex-direction:column;align-items:center;font-size:11px;min-width:68px;padding:5px 8px;border-radius:12px;margin:0}
-nav button::before{font-size:20px;margin:0}nav button.on{background:#e3edff;color:var(--blue)}
-main{padding-bottom:100px}.toast{bottom:96px}}
-@media(min-width:900px){
-header{position:fixed;top:0;bottom:0;width:224px;padding:12px}
-nav{flex-direction:column}nav button{text-align:left;border-radius:12px;padding:10px 14px}
-main{margin-left:224px;max-width:1000px;padding:28px}}
-@media print{main{margin:0}}
-</style></head><body><header><div class="brand"><img src="logo.png" alt="">Survey Tally System</div><nav></nav></header><main>Loading…</main><div id="print"></div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1f4d"><title>Survey Tally</title>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css"></head><body><header><div class="brand"><img src="logo.png" alt=""><div>Survey Tally<small>Scan. Verify. Tally.</small></div></div><nav></nav></header><main>Loading…</main><div id="print"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="config.js"></script><script src="app.js"></script><script src="features.js"></script></body></html>
+<script src="config.js"></script><script src="icons.js"></script><script src="app.js"></script><script src="features.js"></script></body></html>
