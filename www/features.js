@@ -1,4 +1,4 @@
-/* ---------- Word (.docx) import, continuous scanning, duplicate IDs ---------- */
+/* ---------- Word (.docx) import, survey preview, dashboard ---------- */
 const lib = (name, src) => window[name] ? Promise.resolve() : new Promise((done, fail) => {
   const e = document.createElement('script'); e.src = src; e.onload = done; e.onerror = () => fail(Error('Check your internet connection.')); document.head.append(e);
 });
@@ -77,82 +77,12 @@ manage = async function (edit) {
   };
 };
 
-const findSheet = async id => ok(await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle());
-const isDuplicate = (old, s, base, n) => !!old && (old.survey_id !== s.id || old.answers.slice(base, base+n).some(a => a != null));
-let session = [], done = new Set(), pending = null, stream = null, timer = null;
-function record(id, p, status, cls) {
-  session.unshift({id, p, status, cls});
-  const el = $('#log'); if (!el) return;
-  const n = c => session.filter(x => x.cls === c).length;
-  el.innerHTML = `<p><b class="good">${n('good')} saved</b>, <span class="dup">${n('dup')} duplicate(s)</span></p>` + session.map(x => `<div class="log"><span class="${x.cls}">${x.status}</span>: sheet ${esc(x.id)}, page ${x.p+1}</div>`).join('');
-}
-function reportDuplicate(id, p, old) {
-  beep(220,180,220); record(id, p, 'Duplicate ID, not saved', 'dup');
-  toast(`Duplicate ID ${id}`); audit('Duplicate scan detected', `Sheet ${id}, page ${p+1}, first saved ${when(old.created_at)}`);
-}
-function onSaved(id, p) { done.add(`${id}|${p}`); record(id, p, 'Saved', 'good') }
-function stopCamera() { stream?.getTracks().forEach(t => t.stop()); stream = null; const v = $('#cam'); if (v) v.hidden = true; const b = $('#live'); if (b) b.textContent = 'Start continuous scanning' }
-
-const baseScan = scan;
-scan = async function () {
-  stopCamera(); clearInterval(timer);
-  await baseScan();
-  session = []; done = new Set(); pending = null;
-  const queue = []; let busy = false, last = '';
-  $('#s').closest('section').insertAdjacentHTML('afterend', `<section><h3>Scan many sheets</h3><p class="muted">Hold each sheet in view. Clean sheets save by themselves. Sheets with unclear marks or written answers wait for you to check them.</p>
-    <div class="row"><button id="live">Start continuous scanning</button><label>Or choose many photos <input id="many" type="file" accept="image/*" multiple></label></div><video id="cam" playsinline muted hidden></video><p id="state" class="muted"></p><div id="log"></div></section>`);
-  const sound = () => { audio ||= new AudioContext(); audio.resume() };
-  const video = $('#cam'), cv = document.createElement('canvas');
-  $('#live').onclick = async () => {
-    if (stream) return stopCamera();
-    sound();
-    try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1440}}}) }
-    catch { return alert('Cannot open the camera. Allow camera access, or choose many photos instead.') }
-    video.srcObject = stream; video.hidden = false; await video.play(); $('#live').textContent = 'Stop scanning';
-  };
-  $('#many').onclick = sound;
-  $('#many').onchange = e => { queue.push(...e.target.files); e.target.value = '' };
-  const tick = async () => {
-    if (!video.isConnected) { clearInterval(timer); return stopCamera() }
-    if (pending && !$('#ok')) pending = null;
-    const state = $('#state');
-    if (busy || pending || $('#ok')) return state.textContent = 'Check the sheet below, then confirm or rescan.';
-    busy = true;
-    try {
-      if (queue.length) {
-        state.textContent = `Reading photo, ${queue.length - 1} left…`;
-        const file = queue.shift(), r = await read(file, true);
-        if (r === 'review') pending = file.name;
-        if (r === 'fail') record(file.name, 0, 'Could not read', 'dup');
-      } else if (stream && video.videoWidth) {
-        const k = Math.min(1, 1400 / Math.max(video.videoWidth, video.videoHeight)), w = cv.width = video.videoWidth*k | 0, h = cv.height = video.videoHeight*k | 0;
-        const x = cv.getContext('2d', {willReadFrequently:true}); x.drawImage(video,0,0,w,h);
-        const d = x.getImageData(0,0,w,h).data, code = jsQR(d,w,h);
-        const [, id, p] = code ? code.data.split('|') : [], key = id ? `${id}|${+p}` : '';
-        const g = key && !done.has(key) ? Uint8Array.from({length:w*h}, (_,i) => d[i*4]*.3 + d[i*4+1]*.59 + d[i*4+2]*.11) : null;
-        state.textContent = !key ? 'Looking for a sheet…' : done.has(key) ? 'Already handled. Show the next sheet.' : 'Hold still…';
-        if (g && corners(g,w,h)) {
-          if (last === key) {
-            const r = await read(cv, true);
-            if (r === 'dup') done.add(key);
-            if (r === 'review') { pending = key; $('#v').scrollIntoView() }
-          }
-          last = key;
-        }
-      } else state.textContent = '';
-    } catch (e) { state.textContent = 'Scan error: ' + (e.message || e) }
-    finally { busy = false }
-  };
-  timer = setInterval(tick, 600);
-};
-addEventListener('pagehide', stopCamera);
 const baseDashboard = dashboard;
 dashboard = async function () {
   await baseDashboard();
-  const go = n => $$('nav button').find(b => b.textContent === n);
+  const go = n => $$('nav button').find(b => b.dataset.n === n);
   const acts = [['Scan', 'Scan sheets'], ['Surveys', 'New survey'], ['Results', 'View results']].filter(([n]) => go(n));
-  main.querySelector('h2').outerHTML = `<section class="hero"><h2>Dashboard</h2><p>${esc(me.email)}</p>${acts.map(([n,t]) => `<button data-go="${n}">${t}</button>`).join('')}<button id="dr">Refresh</button></section>`;
-  $('#dr').onclick = () => dashboard();
+  main.querySelector('h2').outerHTML = `<section class="hero"><h2>Dashboard</h2><p>${esc(me.email)}</p>${acts.map(([n,t]) => `<button data-go="${n}">${t}</button>`).join('')}</section>`;
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go).click());
 };
 start();
