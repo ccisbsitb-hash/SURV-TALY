@@ -54,11 +54,12 @@ const baseManageT = manage;
 manage = async function (edit) {
   await baseManageT(edit);
   if (edit || !$('#t')) return;                                     // templates are only for new surveys
+  if (orgCfg.default_instructions && !$('#d').value) $('#d').value = orgCfg.default_instructions;
   $('#t').insertAdjacentHTML('beforebegin', `<label>Start from a template <select id="tpl"><option value="">Blank survey</option>${Object.keys(TEMPLATES).map(k => `<option>${esc(k)}</option>`).join('')}</select></label>`);
   $('#tpl').onchange = e => {
     const t = TEMPLATES[e.target.value]; if (!t) return;
     if (($('#q').value.trim() || $('#t').value.trim()) && !confirm('Replace what you have typed with this template?')) return (e.target.value = '');
-    $('#t').value = e.target.value; $('#d').value = t.description; $('#q').value = t.lines.join('\n');
+    $('#t').value = e.target.value; $('#d').value = orgCfg.default_instructions && !t.description ? orgCfg.default_instructions : t.description; $('#q').value = t.lines.join('\n');
     toast('Template loaded. Edit anything you like, then save.');
   };
 };
@@ -67,7 +68,7 @@ manage = async function (edit) {
 function printReport(sv, rows, t, note) {
   if (window.Capacitor?.isNativePlatform()) return alert('Print the report from a computer, or use Export to Excel.');
   const online = rows.filter(r => r.source === 'online').length, done = rows.filter(r => !r.answers.includes(null)).length;
-  $('#print').innerHTML = `<div class="report"><h1>${esc(sv.title)}</h1><p class="rsub">${esc(sv.location || '')}${sv.location ? ' · ' : ''}Report made ${when(new Date())}${note ? '<br>' + esc(note) : ''}</p>
+  $('#print').innerHTML = `<div class="report"><h1>${esc(sv.title)}</h1><p class="rsub">${orgCfg.org_name ? esc(orgCfg.org_name) + ' · ' : ''}${esc(sv.location || '')}${sv.location ? ' · ' : ''}Report made ${when(new Date())}${note ? '<br>' + esc(note) : ''}</p>
     <div class="rstats"><div><b>${rows.length}</b>Respondents</div><div><b>${done}</b>Complete</div><div><b>${rows.length - online}</b>Paper</div><div><b>${online}</b>Online</div></div>
     ${t.map(x => `<div class="rq"><h3>${x.n}. ${esc(x.q.text)}</h3>${x.q.type === 'text'
       ? `<p class="rsub">${x.texts.length} written answer(s)${x.texts.length ? '. Common words: ' + esc(topWords(x.texts).slice(0, 8).map(([w, n]) => `${w} (${n})`).join(', ')) : ''}</p>${x.texts.slice(0, 15).map(v => `<p class="rtext">“${esc(v)}”</p>`).join('')}${x.texts.length > 15 ? `<p class="rsub">…and ${x.texts.length - 15} more in the Excel export.</p>` : ''}`

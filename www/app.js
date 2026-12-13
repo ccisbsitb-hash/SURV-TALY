@@ -1,12 +1,43 @@
 let db, role, me, surveys = [];
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], main = $('main');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+/* ----- Settings kept on this device ----- */
+const PREF_DEFAULTS = {theme:'auto', size:'normal', sound:true, autosave:true, sens:'normal', camera:'environment', paper:'A4', survey:''};
+const pref = k => { try { const v = JSON.parse(localStorage.getItem('pref:' + k)); return v ?? PREF_DEFAULTS[k] } catch { return PREF_DEFAULTS[k] } };
+const PAPER = {A4:['A4', 297], Letter:['8.5in 11in', 279.4], Legal:['8.5in 14in', 355.6], Long:['8.5in 13in', 330.2]};   // CSS page size, height in mm
+function applyPrefs() {
+  const h = document.documentElement, dark = pref('theme') === 'dark' || (pref('theme') === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  h.dataset.theme = dark ? 'dark' : 'light'; h.dataset.size = pref('size');
+  const [size, mm] = PAPER[pref('paper')] || PAPER.A4;
+  let st = document.getElementById('paperstyle'); if (!st) { st = document.createElement('style'); st.id = 'paperstyle'; document.head.append(st) }
+  st.textContent = `@page{size:${size};margin:8mm}@media print{#print svg{width:auto;max-width:100%;height:calc(${mm}mm - 16mm - 2px);display:block;margin:0 auto;break-after:page;page-break-after:always}#print svg:last-child{break-after:auto;page-break-after:auto}}`;
+  ScanLib.setSensitivity(pref('sens'));
+}
+const setPref = (k, v) => { try { localStorage.setItem('pref:' + k, JSON.stringify(v)) } catch {} applyPrefs() };
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyPrefs);
+applyPrefs();
+/* ----- Organization settings (saved in the database by the admin) ----- */
+let orgCfg = {}, orgReady = true;
+const orgName = () => orgCfg.org_name || 'Survey Tally';
+async function loadOrg() {
+  const r = await db.from('app_settings').select('key,value');
+  if (r.error) { orgReady = !/relation|schema cache|does not exist/i.test(r.error.message); orgCfg = cacheGet('org') || {} }
+  else { orgReady = true; orgCfg = Object.fromEntries(r.data.map(x => [x.key, x.value])); cacheSet('org', orgCfg) }
+  applyBrand();
+}
+function applyBrand() {
+  const b = document.querySelector('.brand div'); if (b) b.innerHTML = `${esc(orgName())}<small>${esc(orgCfg.org_tagline || 'Scan · Tally · Report')}</small>`;
+  document.title = orgName();
+}
+const isNet = e => !navigator.onLine || /failed to fetch|networkerror|network request failed|load failed|timed? ?out|fetch/i.test(e?.message || String(e ?? ''));
+const cacheGet = k => { try { return JSON.parse(localStorage.getItem('cache:' + k)) } catch { return null } };
+const cacheSet = (k, v) => { try { localStorage.setItem('cache:' + k, JSON.stringify(v)) } catch {} };
 const ok = ({data, error}) => { if (error) { alert(error.message); throw error } return data };
 const canScan = () => role === 'admin' || role === 'encoder';
 const TYPES = ['single','multi','yesno','rating','likert','text'];
 const PRESET = {yesno:['Yes','No'], rating:['1','2','3','4','5'], likert:['Strongly disagree','Disagree','Neutral','Agree','Strongly agree']};
 const {MARKS, pos} = ScanLib;
-const ICON = {Dashboard:'<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>', Results:'<path d="M18 20V10M12 20V4M6 20v-6"/>', Verify:'<circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/>', Scan:'<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>', Surveys:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>', Users:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', Activity:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', Account:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 'Log out':'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>', More:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>', Keyboard:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/>', Image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>'};
+const ICON = {Dashboard:'<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>', Results:'<path d="M18 20V10M12 20V4M6 20v-6"/>', Verify:'<circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/>', Scan:'<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>', Surveys:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>', Users:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', Activity:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', Account:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', 'Log out':'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>', Settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', More:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>', Keyboard:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/>', Image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>'};
 const ico = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ''}</svg>`;
 const pad = n => String(n).padStart(2, '0');
 const day = d => { const x = new Date(d); return `${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}` };
@@ -46,12 +77,16 @@ async function start() {
   const qs = new URLSearchParams(location.search);
   if (qs.get('s')) return publicForm(qs.get('s'));
   if (qs.get('r')) return publicResults(qs.get('r'));
-  const {data:{session}} = await db.auth.getSession();
+  let session = null; try { session = (await db.auth.getSession()).data.session } catch {}
+  const saved = cacheGet('profile');
+  if (!session && !navigator.onLine && saved) session = {user:{id:saved.id, email:saved.email}};   // opened with no signal: carry on with the saved login
   if (!session) return login();
-  const prof = await db.from('profiles').select('role').eq('id', session.user.id).maybeSingle();
+  let prof = await db.from('profiles').select('role').eq('id', session.user.id).maybeSingle();
+  if (prof.error && isNet(prof.error) && saved?.id === session.user.id) prof = {data:{role:saved.role}};
   if (!prof.data) { await db.auth.signOut(); return main.textContent = 'Account has no profile. Run schema.sql and the backfill line in README, then reload. ' + (prof.error?.message || '') }
-  role = prof.data.role; me = {id:session.user.id, email:session.user.email};
-  const pages = {Dashboard:dashboard, Results:results, ...(['admin','encoder','verifier'].includes(role) && {Verify:verify}), ...(canScan() && {Scan:scan}), ...(role === 'admin' && {Surveys:manage, Users:users, Activity:activity}), Account:account};
+  role = prof.data.role; me = {id:session.user.id, email:session.user.email}; cacheSet('profile', {id:me.id, email:me.email, role});
+  await loadOrg().catch(() => {});
+  const pages = {Dashboard:dashboard, Results:results, ...(['admin','encoder','verifier'].includes(role) && {Verify:verify}), ...(canScan() && {Scan:scan}), ...(role === 'admin' && {Surveys:manage, Users:users, Activity:activity}), Account:account, Settings:settings};
   const names = Object.keys(pages), primary = ['Dashboard','Scan','Verify','Results'].filter(n => names.includes(n)), rest = names.filter(n => !primary.includes(n));
   document.body.classList.remove('guest');
   $('nav').innerHTML = [...primary.map(n => ({n})), ...(rest.length ? [{n:'More', more:1}] : []), ...rest.map(n => ({n, sec:1})), {n:'Log out', sec:1, out:1}]
@@ -60,7 +95,7 @@ async function start() {
     $('nav').classList.remove('open');
     $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.n === name));
     if (name === 'Log out') { await db.auth.signOut(); location.reload() }
-    else { main.innerHTML = '<section class="muted">Loading…</section>'; try { await pages[name]() } catch (e) { main.innerHTML = `<section class="flag">Something went wrong: ${esc(e.message || e)}</section>` } scrollTo(0, 0) }
+    else { main.onclick = main.onchange = main.oninput = null; main.innerHTML = '<section class="muted">Loading…</section>'; try { await pages[name]() } catch (e) { main.innerHTML = isNet(e) ? '<section class="flag"><b>You are offline.</b><br>Scanning still works: sheets are saved on this phone and uploaded when the internet is back. Other pages need a connection.</section>' : `<section class="flag">Something went wrong: ${esc(e.message || e)}</section>` } scrollTo(0, 0) }
   };
   $('nav').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.n === 'More') return $('nav').classList.toggle('open'); go(b.dataset.n) };
   go('Dashboard');
@@ -81,7 +116,11 @@ function login() {
     ok(await db.auth.resetPasswordForEmail(email)); alert('If that email has an account, a reset link was sent.');
   };
 }
-async function load() { surveys = ok(await db.from('surveys').select('*').order('created_at', {ascending:false})) }
+async function load() {
+  const r = await db.from('surveys').select('*').order('created_at', {ascending:false});
+  if (r.error && isNet(r.error)) { surveys = cacheGet('surveys') || []; return }   // no signal: use the copy saved last time
+  surveys = ok(r); cacheSet('surveys', surveys);
+}
 const options = (list, sel) => list.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.title)}${s.archived ? ' (archived)' : ''}</option>`).join('');
 async function allResponses(id) {
   let rows = [];
@@ -108,7 +147,8 @@ async function dashboard() {
     const list = Object.entries(by).sort((a,b) => b[1] - a[1]);
     crew = `<section><h3>Sheets saved by each person</h3>${list.map(([k,n]) => `<div>${esc(names[k] || 'Unknown user')}: <b>${n}</b></div>`).join('') || 'Nothing yet.'}</section>`;
   }
-  main.innerHTML = `<h2>Dashboard</h2><div class="stats">${[['Surveys', surveys.filter(x => !x.archived).length], ['Saved responses', all.length], ['Saved today', all.filter(r => day(r.created_at) === today).length], ['Last 7 days', perDay.slice(7).reduce((a,b) => a + b, 0)], ['Online answers', all.filter(r => r.source === 'online').length], ['Partly scanned', partial], ['Questions', surveys.reduce((n,x) => n + x.questions.length, 0)]].map(([k,v]) => `<section><b>${v}</b>${k}</section>`).join('')}</div>
+  const stale = role === 'admin' && all.length && Date.now() - (+localStorage.getItem('lastBackup') || 0) > 7 * 864e5;
+  main.innerHTML = `<h2>Dashboard</h2>${stale ? '<section class="flag"><b>Back up your data</b><p class="muted">No backup was downloaded in the last 7 days. A backup file lets you restore everything if something goes wrong.</p><button data-go="Results">Go to Results to back up</button></section>' : ''}<div class="stats">${[['Surveys', surveys.filter(x => !x.archived).length], ['Saved responses', all.length], ['Saved today', all.filter(r => day(r.created_at) === today).length], ['Last 7 days', perDay.slice(7).reduce((a,b) => a + b, 0)], ['Online answers', all.filter(r => r.source === 'online').length], ['Partly scanned', partial], ['Questions', surveys.reduce((n,x) => n + x.questions.length, 0)]].map(([k,v]) => `<section><b>${v}</b>${k}</section>`).join('')}</div>
   <section><h3>Last 14 days</h3><div class="spark">${perDay.map((n,k) => `<div title="${days[k]}: ${n}"><i style="height:${n / peak * 100}%"></i><small>${days[k].slice(8)}</small></div>`).join('')}</div></section>
   <section><h3>Responses per survey</h3>${surveys.map(x => `<div>${esc(x.title)}: ${count(x.id)}${x.target ? ` of ${x.target} (${Math.min(100, Math.round(count(x.id) / x.target * 100))}%)` : ''}<div class="bar" style="width:${x.target ? Math.min(100, count(x.id) / x.target * 100) : count(x.id) / top * 100}%"></div></div>`).join('') || 'No surveys yet.'}</section>${crew}
   <section><h3>Answers by question</h3><select id="ds">${options(surveys)}</select></section><div id="dc"></div>`;
@@ -146,7 +186,9 @@ async function users() {
 async function activity() {
   const r = await db.from('audit_log').select('*').order('created_at', {ascending:false}).limit(150);
   if (r.error) return main.innerHTML = `<section><h2>Activity</h2>The activity log is not set up yet. Run <b>schema-update.sql</b> once in Supabase (SQL Editor), then open this page again.</section>`;
-  main.innerHTML = `<section><h2>Activity log</h2><p class="muted">The last ${r.data.length} changes: who edited, deleted or changed what.</p>${r.data.map(a => `<div class="log"><b>${esc(a.action)}</b> <small class="muted">${esc(a.actor_email || '')} · ${when(a.created_at)}</small>${a.detail ? `<pre>${esc(a.detail)}</pre>` : ''}</div>`).join('') || 'Nothing yet.'}</section>`;
+  main.innerHTML = `<section><h2>Activity log</h2><p class="muted">The last ${r.data.length} changes: who edited, deleted or changed what.</p><button id="alog" class="ghost">Export log (CSV)</button>${r.data.map(a => `<div class="log"><b>${esc(a.action)}</b> <small class="muted">${esc(a.actor_email || '')} · ${when(a.created_at)}</small>${a.detail ? `<pre>${esc(a.detail)}</pre>` : ''}</div>`).join('') || 'Nothing yet.'}</section>`;
+  $('#alog').onclick = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    saveFile(`activity-log-${day(new Date())}.csv`, '\ufeff' + [['When','Who','Action','Details'], ...r.data.map(a => [when(a.created_at), a.actor_email, a.action, a.detail])].map(row => row.map(q).join(',')).join('\r\n'), 'text/csv') };
 }
 function account() {
   main.innerHTML = `<section><h2>My account</h2><p>${esc(me.email)}<br><small class="muted">Role: ${esc(role)}</small></p><h3>Change password</h3><input id="p1" type="password" placeholder="New password"> <input id="p2" type="password" placeholder="Type it again"> <button id="pp">Change password</button></section>`;
@@ -229,7 +271,7 @@ function page(s, sid, p, total) {
 }
 let audio;
 function beep(...tones) {
-  if (!audio) return;
+  if (!audio || !pref('sound')) return;
   tones.forEach((f,i) => { const o = audio.createOscillator(), t = audio.currentTime + i*.18; o.frequency.value = f; o.connect(audio.destination); o.start(t); o.stop(t + .15) });
   navigator.vibrate?.(150);
 }
@@ -354,7 +396,7 @@ function topWords(list) {
 async function results() {
   await load();
   let rows = [], sv, tab = 'sum', pg = 0, cmp = [0, 1], flt = {q:'', j:''};
-  main.innerHTML = `<section><h2>Results</h2><select id="s">${options(surveys)}</select>
+  main.innerHTML = `<section><h2>Results</h2><select id="s">${options(surveys, pref('survey'))}</select>
   <div class="row"><label>From <input type="date" id="f"></label><label>To <input type="date" id="t"></label><label>Source <select id="src"><option value="">All answers</option><option value="paper">Paper (scanned or typed)</option><option value="online">Online (shared link)</option></select></label></div>
   <div class="row"><label>Only people who answered <select id="fq"></select></label><label id="fal" hidden>with this answer <select id="fa"></select></label></div>
   <div class="row"><button id="x">Export to Excel</button><button id="csv">Export CSV</button><button id="rep" class="ghost">Print report</button>${role === 'admin' ? '<button id="bk">Backup everything (JSON)</button><button id="rs" class="ghost">Restore backup</button><input type="file" id="rsf" accept=".json,application/json" hidden>' : ''}${canScan() ? '<button id="add" class="ghost">+ Type in a response</button>' : ''}</div></section>
@@ -373,14 +415,16 @@ async function results() {
   };
   const summary = list => {
     const t = tally(sv, list), done = list.filter(r => !r.answers.includes(null)).length;
+    const days = Array.from({length:14}, (_,k) => { const d = new Date(); d.setDate(d.getDate() - 13 + k); return day(d) }), per = days.map(d => list.filter(r => day(r.created_at) === d).length), peak = Math.max(1, ...per);
     return `<div class="stats"><section><b>${list.length}</b>Respondents</section><section><b>${done}</b>Complete</section><section><b>${list.length - done}</b>Partly scanned</section>${sv.target ? `<section><b>${Math.min(100, Math.round(rows.length / sv.target * 100))}%</b>of target (${rows.length} of ${sv.target})</section>` : ''}</div>`
+    + (list.length ? `<section><h3>Answers per day (last 14 days)</h3><div class="spark">${per.map((n,k) => `<div title="${days[k]}: ${n}"><i style="height:${n / peak * 100}%"></i><small>${days[k].slice(8)}</small></div>`).join('')}</div></section>` : '')
     + t.map(x => `<section><b>${x.n}. ${esc(x.q.text)}</b>${x.lines.map(l => `<div>${esc(l.Answer)}: ${l.Votes} (${l.Percentage}%)<div class="bar" style="width:${l.Percentage}%"></div></div>`).join('')}<small>Unanswered: ${x.none}${x.avg ? `, average: ${x.avg}` : ''}${x.q.type === 'multi' ? `, multiple answers: ${x.multiple}` : ''}</small>
       ${x.texts.length ? `<p class="muted">Common words: ${topWords(x.texts).map(([w,n]) => `${esc(w)} (${n})`).join(', ') || '—'}</p><details><summary>${x.texts.length} written answer(s)</summary>${x.texts.map(v => `<p>${esc(v)}</p>`).join('')}</details>` : ''}</section>`).join('');
   };
   const responsesTab = list => {
-    const f = ($('#rq')?.value || '').trim().toLowerCase(), m = list.filter(r => r.sheet_id.toLowerCase().includes(f)).reverse();
+    const f = ($('#rq')?.value || '').trim().toLowerCase(), m = list.filter(r => r.sheet_id.toLowerCase().includes(f) || r.answers.some(a => typeof a === 'string' && a.toLowerCase().includes(f))).reverse();
     const pages = Math.max(1, Math.ceil(m.length / 25)); pg = Math.min(pg, pages - 1);
-    return `<section><input id="rq" placeholder="Search by sheet ID" value="${esc(f)}"> <small class="muted">${m.length} response(s)</small>
+    return `<section><input id="rq" placeholder="Search by sheet ID or written answer" value="${esc(f)}"> <small class="muted">${m.length} response(s)</small>
     <div class="tbl"><table><tr><th>Sheet</th><th>Saved</th><th>Source</th><th>Status</th><th>First answers</th><th></th></tr>${m.slice(pg*25, pg*25+25).map(r => `<tr><td>${esc(r.sheet_id)}</td><td>${when(r.created_at)}</td><td>${r.source === 'online' ? 'Online' : 'Paper'}</td><td>${r.answers.includes(null) ? 'Partly scanned' : 'Complete'}</td><td class="clip">${sv.questions.slice(0,2).map((q,i) => esc(show(q, r.answers[i]))).join(' · ')}</td>
       <td><button data-o="${r.id}" class="${role === 'admin' ? '' : 'ghost'}">${role === 'admin' ? 'Edit' : 'View'}</button>${role === 'admin' ? ` <button data-del="${r.id}" class="danger">Delete</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">No responses.</td></tr>'}</table></div>
     <div class="row"><button data-pg="-1" ${pg ? '' : 'disabled'}>Previous</button><span>Page ${pg+1} of ${pages}</span><button data-pg="1" ${pg < pages-1 ? '' : 'disabled'}>Next</button></div></section>`;
@@ -425,6 +469,7 @@ async function results() {
   if ($('#bk')) $('#bk').onclick = async () => {
     const rs = await allResponses(); audit('Downloaded backup', `${surveys.length} surveys, ${rs.length} responses`);
     saveFile(`survey-backup-${day(new Date())}.json`, JSON.stringify({exported:new Date().toISOString(), surveys, responses:rs}, null, 1), 'application/json');
+    try { localStorage.setItem('lastBackup', Date.now()) } catch {}
   };
   if ($('#add')) $('#add').onclick = () => sv && openEditor(sv, null, $('#ed'), reload);
   reload();

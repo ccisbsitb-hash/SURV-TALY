@@ -157,7 +157,9 @@
     }
     return Math.min(1, dark / n + .35 * faint / n);
   }
-  const T_MARK = .40, T_UNSURE = .16;
+  let T_MARK = .40, T_UNSURE = .16;
+  const LEVELS = {strict:[.50, .22], normal:[.40, .16], sensitive:[.30, .12]};
+  function setSensitivity(level) { [T_MARK, T_UNSURE] = LEVELS[level] || LEVELS.normal }
 
   // rows = questions on this page (type 'text' rows are skipped). Returns per-question results + alignment quality.
   function analyzePage(at, part) {
@@ -188,11 +190,15 @@
     } else {
       if (unsure) { issue = 'Unclear mark'; conf = 'Low' }
       else if (!marked.length) { issue = 'Unanswered'; conf = 'Low' }
-      else conf = fills.every(v => v > .6 || v < .08) ? 'High' : 'Medium';
+      else {
+        const mv = marked.map(j => fills[j]);
+        if (Math.max(...mv) - Math.min(...mv) > .2) { issue = 'Mixed marks'; conf = 'Low' }      // a dark mark next to a faint one: could be a smudge
+        else conf = fills.every(v => v > .6 || v < .08) ? 'High' : 'Medium';
+      }
     }
     return {fills, picks, issue, conf};
   }
 
-  const api = {darkMask, blobs, MARKS, QR_CENTER, pos, solve, homography, project, sampler, findMarks, findSheet, analyzePage, classify, T_MARK, T_UNSURE};
+  const api = {darkMask, blobs, MARKS, QR_CENTER, pos, solve, homography, project, sampler, findMarks, findSheet, analyzePage, classify, setSensitivity};
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScanLib = api;
 })(typeof window !== 'undefined' ? window : globalThis);

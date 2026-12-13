@@ -1,9 +1,18 @@
-// Caches the app files so the website opens offline. Data always comes from the network.
-const V = 'st-v6', FILES = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'features.js', 'i18n.js', 'ui.js', 'scanner.js', 'icons.js', 'config.js', 'logo.svg', 'vendor/supabase.js', 'vendor/jsQR.js', 'vendor/qrcode.js', 'vendor/xlsx.full.min.js', 'vendor/fonts/inter-latin-wght-normal.woff2'];
-self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+// Lets the website be installed on a phone and open even with no signal.
+// Your data is never cached here: only the app's own files and its libraries.
+const V = 'survey-tally-v7';
+const CORE = ['./', 'index.html', 'style.css', 'scanlib.js', 'app.js', 'scan.js', 'share.js', 'extras.js', 'queue.js', 'settings.js', 'features.js', 'config.js', 'logo.png', 'manifest.webmanifest'];
+const CDN = ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js', 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'];
+const LIBS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => Promise.all([...CORE, ...CDN].map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
-  const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); return r }).catch(() => caches.match(e.request)));
+  const r = e.request; if (r.method !== 'GET') return;
+  const u = new URL(r.url);
+  if (u.origin === location.origin) {                              // our own files: newest when online, saved copy when not
+    e.respondWith(fetch(r).then(res => { if (res.ok) { const copy = res.clone(); caches.open(V).then(c => c.put(r, copy)) } return res })
+      .catch(() => caches.match(r, {ignoreSearch:true}).then(m => m || (r.mode === 'navigate' ? caches.match('index.html') : Response.error()))));
+  } else if (LIBS.includes(u.hostname)) {                          // libraries: saved copy first
+    e.respondWith(caches.match(r).then(m => m || fetch(r).then(res => { if (res.ok) { const copy = res.clone(); caches.open(V).then(c => c.put(r, copy)) } return res })));
+  }                                                                // everything else (your database) goes straight to the network
 });

@@ -1,5 +1,9 @@
 /* ---------- Scanning: camera, reading photos, checking answers ---------- */
-const lookupSheet = async id => ok(await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle());
+const lookupSheet = async id => {                                  // quiet when offline (the check is simply skipped)
+  const r = await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle();
+  if (r.error && !isNet(r.error)) alert(r.error.message);
+  return r.error ? undefined : r.data;
+};
 const isDuplicate = (old, s, base, n) => !!old && (old.survey_id !== s.id || old.answers.slice(base, base+n).some(a => a != null));
 let session = [], done = new Set(), pending = null, stream = null, timer = null, readError = '';
 const chip = (t, cls = '') => { const e = $('#state'); if (e) { e.textContent = t; e.className = 'chip ' + cls; e.hidden = false } };
@@ -14,7 +18,7 @@ function reportDuplicate(id, p, old) {
   beep(220,180,220); record(id, p, 'Duplicate ID, not saved', 'dup');
   toast(`Duplicate ID ${id}`); audit('Duplicate scan detected', `Sheet ${id}, page ${p+1}, first saved ${when(old.created_at)}`);
 }
-function onSaved(id, p) { done.add(`${id}|${p}`); record(id, p, 'Saved', 'good'); const v = $('#viewer'); if (v) { v.classList.add('ok'); setTimeout(() => v.classList.remove('ok'), 900) } }
+function onSaved(id, p, msg = 'Saved') { done.add(`${id}|${p}`); record(id, p, msg, 'good'); const v = $('#viewer'); if (v) { v.classList.add('ok'); setTimeout(() => v.classList.remove('ok'), 900) } }
 function stopCamera() {
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   const v = $('#cam'); if (v) { v.hidden = true; v.srcObject = null }
@@ -33,7 +37,7 @@ async function scan() {
   const queue = []; let busy = false, lastKey = '', lastPts = null, still = 0, holdOff = 0;
   main.innerHTML = `<h2>Scan sheets</h2>
   <section><ol class="steps"><li><b>1</b>Pick the survey</li><li><b>2</b>Show the sheet</li><li><b>3</b>Check &amp; save</li></ol>
-    <label>Survey <select id="s">${options(surveys.filter(s => !s.archived))}</select></label>
+    <label>Survey <select id="s">${options(surveys.filter(s => !s.archived), pref('survey'))}</select></label>
     <details><summary>Page number</summary><p class="muted"><small>Used only when the QR code cannot be read.</small></p><input id="pg" type="number" min="1" value="1"></details></section>
   <section><div class="viewer" id="viewer"><video id="cam" playsinline muted hidden></video><canvas class="ov" id="ov"></canvas>
       <div class="idle" id="idle"><div>${ico('Scan')}Camera is off<br><small>Start it to scan many sheets, one after another.</small></div></div><div class="chip" id="state" hidden></div></div>
@@ -51,7 +55,7 @@ async function scan() {
   $('#live').onclick = async () => {
     if (stream) return stopCamera();
     sound();
-    try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1080}}}) }
+    try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:pref('camera'), width:{ideal:1920}, height:{ideal:1080}}}) }
     catch { return alert('Cannot open the camera. Allow camera access, or choose photos instead.') }
     video.srcObject = stream; await video.play();
     const r = video.videoWidth / video.videoHeight, vw = $('#viewer');
@@ -139,6 +143,11 @@ async function read(file, auto) {
   const at = ScanLib.sampler(g, w, h, found.H), res = ScanLib.analyzePage(at, part);
   if (res.scale < .5 && res.quality < .6) return fail('The sheet is too small in the photo. Move closer so it fills the screen.');
   if (res.quality < .6) return fail('The photo is blurry or the sheet is bent, so the circles do not line up. Retake it flat and sharp.');
+  if (sheetId && (await Outbox.all().catch(() => [])).some(x => x.sheetId === sheetId && x.page === p)) {
+    reportDuplicate(sheetId, p, {created_at:new Date().toISOString()});
+    if (!auto) alert('This page was already scanned on this phone and is waiting to upload.');
+    return 'dup';
+  }
   if (sheetId) {
     const old = await lookupSheet(sheetId);
     if (isDuplicate(old, s, base, part.length)) {
@@ -172,21 +181,30 @@ async function read(file, auto) {
     const answers = part.map((q,i) => q.type === 'text' ? $(`textarea[data-q="${i}"]`).value.trim() : [...document.querySelectorAll(`input[data-q="${i}"]:checked`)].map(x => +x.value));
     if (part.some((q,i) => !['multi','text'].includes(q.type) && answers[i].length > 1)) return alert('Keep only one answer on single-answer questions.');
     const id = $('#sid').value.trim(); if (!id) return alert('Enter the sheet ID.');
-    const old = ok(await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle());
+    const path = `${s.id}/${id}-p${p+1}.jpg`, blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .8));
+    const queueIt = async () => {                                   // no internet: keep it on this phone and upload later
+      if ((await Outbox.all().catch(() => [])).some(x => x.sheetId === id && x.page === p)) { $('#ok').disabled = false; return alert('This page is already waiting to upload from this phone.') }
+      try { await Outbox.add({surveyId:s.id, sheetId:id, page:p, base, total:s.questions.length, slice:answers, path, blob}) } catch { $('#ok').disabled = false; return alert('No internet, and this phone could not keep the sheet. Please try again with a connection.') }
+      refreshOutbox(); beep(660, 880, 1100);
+      $('#v').innerHTML = '<section class="summary">Saved on this phone. It will upload by itself when the internet is back.</section>';
+      onSaved(id, p, 'Saved on this phone, uploads when online');
+    };
+    const oldR = await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle();
+    if (oldR.error) { if (isNet(oldR.error)) return queueIt(); return alert(oldR.error.message) }
+    const old = oldR.data;
     if (old && old.survey_id !== s.id) return reportDuplicate(id, p, old), alert('Duplicate: this sheet ID belongs to another survey.');
     if (old && old.answers.slice(base, base + part.length).some(a => a != null) && !confirm(`Duplicate questionnaire ID ${id}: this page is already saved. Replace its answers?`)) return;
     const all = s.questions.map((_,i) => i >= base && i < base + part.length ? answers[i - base] : old?.answers[i] ?? null);
     if (flagged && !confirm(`${flagged} question(s) were flagged. Have you checked them?`)) return;
     $('#ok').disabled = true;
-    const path = `${s.id}/${id}-p${p+1}.jpg`, blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .8));
     const up = await db.storage.from('scans').upload(path, blob, {upsert:true});
     const out = up.error ? up : await db.from('responses').upsert({survey_id:s.id, sheet_id:id, answers:all, image_path:path}, {onConflict:'sheet_id'});
-    if (out.error) { $('#ok').disabled = false; return alert(out.error.message) }
+    if (out.error) { if (isNet(out.error)) return queueIt(); $('#ok').disabled = false; return alert(out.error.message) }
     beep(660, 880, 1100);
     $('#v').innerHTML = `<section class="summary allgood">${all.includes(null) ? `Page ${p+1} saved. Scan page ${all.indexOf(null) / 10 + 1 | 0} of this sheet.` : 'Complete. Scan the next sheet.'}</section>`;
     onSaved(id, p);
   };
-  if (auto && clean()) { await $('#ok').onclick(); return 'saved' }
+  if (auto && clean() && pref('autosave')) { await $('#ok').onclick(); return 'saved' }
   if (flagged || hasText) helpWithUnclear(part, res, at);       // runs in the background while the person reviews
   return 'review';
 }

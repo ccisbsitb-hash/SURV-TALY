@@ -85,4 +85,5 @@ dashboard = async function () {
   main.querySelector('h2').outerHTML = `<section class="hero"><h2>Dashboard</h2><p>${esc(me.email)}</p>${acts.map(([n,t]) => `<button data-go="${n}">${t}</button>`).join('')}</section>`;
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go).click());
 };
-start();
+if ('serviceWorker' in navigator && /^https?:/.test(location.protocol) && !window.Capacitor?.isNativePlatform()) navigator.serviceWorker.register('sw.js').catch(() => {});
+start().then(() => { if (typeof me !== 'undefined' && me) { refreshOutbox(); flushOutbox() } });
