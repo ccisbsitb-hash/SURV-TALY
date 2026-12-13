@@ -1,67 +1,53 @@
-# Survey Tally System
+# Survey Tally System (v4)
 
 1. Put your Supabase URL and anon key in `www/config.js`.
 2. Upload everything to a PRIVATE GitHub repository (include `.github/workflows/apk.yml`).
 3. Every push builds the app. Download `SurveyTally.apk` from the repo's **Releases** page (newest build on top).
 4. Open the APK on your Android phone and install it.
 
-Print sheets from a computer by opening `www/index.html` in Chrome.
-A new database needs `schema.sql` run once.
-**Existing database?** Run `schema-update.sql` once (adds the Activity log). The app still works without it.
+Print sheets from a computer by opening the website (or `www/index.html` in Chrome).
+A new database needs `schema.sql` run once. **Existing database?** Run `schema-update.sql` once (adds the Activity log). No database changes are needed for v4.
 
-## What's new
-- **Admin can edit saved answers** (Results > Responses > Edit, or Verify > Edit answers). The scanned paper is shown beside the form, and every change is written to the Activity log.
-- **Type in a response by hand** when a scan will not read (Scan page, or Results > Type in a response).
-- **Edit surveys** (title, wording, choices), **Duplicate** a survey, safer delete (type DELETE).
-- **Results**: date filter, Responses list with search and paging, Compare two questions, common words for written answers, complete vs partly scanned.
-- **Exports**: Excel, CSV, and a full JSON backup (admin).
-- **Dashboard**: today, last 7 days, 14-day chart, partly scanned count, sheets saved per person (admin).
-- **Users**: search, confirm before making an admin, cannot change your own role.
-- **Activity** page (admin) and **Account** page (change password). Login has Forgot password.
+## What's new in v4 (everything is free, no paid services, no AI)
+**Scanner**
+- More accurate reading (`www/scanner.js`): finds the four squares under uneven light, handles sheets turned sideways or upside down, removes shadows, re-centres on each circle, and votes across 3 live frames before auto-saving. Unclear marks are flagged instead of guessed. Warns about blur and low light.
+- Live scanning extras: Capture now button, flashlight, zoom slider, screen stays awake, vibration and beep (can be switched off), goal bar ("scan 50 sheets today"), Undo last save, and download the session list as CSV.
+- Offline: sheets scanned without internet are kept on the phone and uploaded later. All libraries and the font are bundled in `www/vendor`.
 
+**Results**
+- Quick findings written automatically (top answers, averages, skipped questions, small-sample warning) with Copy and Share.
+- Filter by date (Today, 7 days, 30 days) or by an answer ("only people who answered X in Q3").
+- Margin of error, sheets-per-day chart, bar or doughnut charts, word chips for written answers, print report.
+- "To finish" tab lists sheets that are missing a page.
+- Backup (JSON) and now **Restore** from a backup file (admin).
 
+**Dashboard and tools**
+- Find a sheet by its ID, sample-size calculator ("how many sheets do I need?"), offline queue banner.
 
-## What's new in this version
-
-**Scanner (much more accurate)**
-- New engine in `www/scanlib.js`. It finds the four corner squares with a *local* threshold (shadows and uneven light no longer hide them), ignores the QR code's own squares, and works at any rotation, even upside down.
-- Each circle is located individually, so small errors from bent paper or lens distortion no longer shift the reading. Shading is measured from the printed ring inward.
-- Light pencil, partial shading and ticks are handled; anything unclear is flagged for you instead of being guessed.
-- A photo that is blurry, too small, or not lined up is rejected with a clear message instead of giving wrong answers.
-- Live camera shows the detected sheet outline and waits until the sheet is held still before reading.
-- The check screen shows the straightened sheet with green (read) and amber (please check) rings.
+**Surveys**
+- 8 ready-made templates (barangay needs, service satisfaction, health program, school, livelihood training, disaster preparedness, event, customer), Word (.docx) import, preview.
 
 **Design**
-- New stylesheet (`www/style.css`): sidebar on desktop, bottom tab bar on phones with a "More" menu, icons, cleaner cards, chips for answers, sticky Confirm bar.
+- New icon and splash (`assets/`, old logo kept in `assets/old/`), dark mode, text size, sidebar on desktop and bottom tabs with a big Scan button on phones, built-in help tips on the Account page.
 
-## Tips for best scans
-Lay the sheet flat, keep all four black squares in view, fill the screen with the sheet, avoid a strong shadow across the page. Dark pen or soft pencil pressed firmly works best.
+Written (handwritten) answers are read on the phone with free OCR (needs internet the first time). Always check them. It is not as good as human reading.
 
+**Round 2 additions**
+- Works better offline: after one login the app opens without internet, keeps the survey list on the phone, and goes straight to Scan.
+- **Filipino language** (Account > Language). Fixed labels are translated; your survey text is never changed.
+- **Mark sensitivity** (Strict / Normal / Sensitive) for light pencil, and a switch to turn auto-save of clean sheets off.
+- Results: **Break down** (every question split by one question, e.g. by age group), **Written** (search all handwritten answers), **Quality** (sheets with no shading, same answer on every scale question, or identical to another sheet), "Most votes first".
+- Surveys: **Check survey** (finds repeated questions, long questions, missing "check all that apply", etc.) and an automatic **draft** so a half-written survey is never lost.
+- Scan: sheets-per-hour pace and a "goal reached" alert. Account: lock after being idle (5/15/30 min) for shared phones, and Install on this device.
+- Excel export has a new **Codebook** sheet (question numbers and choice numbers).
 
-## Share a survey by link (new)
+**Round 3 additions**
+- **Interview mode** (Scan page): no paper needed. Ask the questions, tap the answers, save. Works offline and can be undone.
+- **Park for later**: set a doubtful sheet aside and keep scanning. Parked sheets stay on the phone until you open and save or delete them.
+- Results: **Satisfaction index** and **Top 2 choices** for scale questions; download any chart as a **PNG picture** (good for posting or reports); download written answers as CSV.
+- Dashboard: **Copy today's report** (share or paste into a message).
+- Surveys: **Save design file / Load design file** to share a survey layout between offices.
+- Account: **High contrast** mode.
 
-1. **Run `schema-update-v4.sql` once** in Supabase, SQL Editor, then Run. (A brand-new database already gets it from `schema.sql`.)
-2. Go to **Surveys**, press **Share link** on a survey, and switch on *Accept answers online*.
-3. Copy the link, or use **Share…**, Facebook, Text, Email, **Download QR**, or **Print QR poster** (put it on a barangay hall bulletin board).
-4. Anyone who opens the link can answer on their phone, with no login. Answers appear in **Results** marked **Online**; filter by *Source* to see paper or online only. Exports have a Source column.
-
-Options per survey: close on a date, stop after N answers, require every question, and your own thank-you message.
-
-Good to know
-- If the website is also used from the Android app, add `site: 'https://your-site.vercel.app'` to `www/config.js` so the app shows the correct link.
-- Visitors cannot read your data. They can only send answers through a checked function (wrong or oversized answers are refused, and closed, full or archived surveys stop taking answers).
-- The same person can answer more than once (there is no login). For tight control, scan paper sheets or share the link only with people you trust.
-- Turn off *Accept answers online* at any time and the link stops working immediately.
-
-
-## More features (v5)
-
-Run **`schema-update-v5.sql`** once in Supabase (after `schema-update-v4.sql`) for the live-results page and targets. A brand-new database gets everything from `schema.sql`.
-
-- **Live results link:** in Surveys > Share link, switch on *Publish live results*. Anyone with the results link sees bar charts of the counts, refreshed every 30 seconds. Names, individual responses and written answers are never shown. Good for posting on the barangay Facebook page.
-- **Target number of answers:** set it under Share link > Options. Shows a progress bar on the Dashboard, in Results, and on the live results page.
-- **Templates:** when creating a survey, choose *Start from a template* (barangay services, household profile, event feedback, health and sanitation, disaster preparedness) and edit freely.
-- **Print report:** Results > *Print report* makes a clean one-page-per-few-questions report with totals, bars, averages and common words (respects your date, source and answer filters). Use the browser's *Save as PDF* to keep a copy.
-- **Filter by answer:** in Results, pick *Only people who answered* a question with a certain answer (for example, only those who said "No"). Summary, list, report and exports all follow the filter.
-- **Restore backup:** admins can restore a file made with *Backup everything*. Existing items are updated and nothing is deleted.
-- **Filipino / English:** the public survey form and results page have a language button, and remember the choice. If the visitor's phone is set to Filipino, it starts in Filipino. Your own questions stay as you typed them.
+## Please test with your own sheets
+The scanner was tested on 150 synthetic photos (including rotated, shadowed, blurry and faint-pencil cases) and a simulated app run, not on real paper from your office yet. Try 10 to 20 real sheets, and send photos of any that read wrong.

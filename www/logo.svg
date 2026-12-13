@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a3a94"/><stop offset="1" stop-color="#041d4f"/></linearGradient></defs><rect width="1024" height="1024" rx="224" fill="url(#g)"/>
+<g>
+ <g fill="none" stroke="#8fc0ff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M270 330V262a30 30 0 0 1 30-30h68"/><path d="M656 232h68a30 30 0 0 1 30 30v68"/>
+  <path d="M754 694v68a30 30 0 0 1-30 30h-68"/><path d="M368 792h-68a30 30 0 0 1-30-30v-68"/>
+ </g>
+ <rect x="342" y="292" width="340" height="440" rx="44" fill="#fff"/>
+ <rect x="432" y="262" width="160" height="76" rx="26" fill="#041d4f"/><circle cx="512" cy="300" r="12" fill="#fff"/>
+ <circle cx="410" cy="440" r="26" fill="#0356dc"/><rect x="460" y="430" width="160" height="20" rx="10" fill="#c3cde2"/>
+ <circle cx="410" cy="540" r="26" fill="#0356dc"/><rect x="460" y="530" width="120" height="20" rx="10" fill="#c3cde2"/>
+ <circle cx="410" cy="640" r="23" fill="none" stroke="#0356dc" stroke-width="7"/><rect x="460" y="630" width="140" height="20" rx="10" fill="#c3cde2"/>
+</g></svg>

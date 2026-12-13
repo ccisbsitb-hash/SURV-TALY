@@ -1,9 +1,33 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#081a43"><title>Survey Tally</title>
-<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link href="style.css" rel="stylesheet">
-</head><body><header><div class="brand"><img src="logo.png" alt=""><div>Survey Tally<small>Scan · Tally · Report</small></div></div><nav></nav></header><main>Loading…</main><div id="print"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="config.js"></script><script src="scanlib.js"></script><script src="app.js"></script><script src="scan.js"></script><script src="share.js"></script><script src="extras.js"></script><script src="features.js"></script></body></html>
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#041d4f">
+<title>Survey Tally</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+<script>try{var t=localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');document.documentElement.dataset.theme=t}catch(e){}</script>
+</head><body>
+<div class="topbar"><div class="brand"><img src="logo.svg" alt="">Survey Tally</div><button id="themeM" aria-label="Switch light or dark mode"></button></div>
+<header>
+  <div class="brand"><img src="logo.svg" alt=""><div>Survey Tally<small>Scan. Verify. Tally.</small></div></div>
+  <nav aria-label="Main"></nav>
+  <div class="who"></div>
+</header>
+<main aria-live="polite"><div class="skeleton"></div><div class="skeleton"></div></main>
+<div id="print"></div>
+<script src="vendor/supabase.js"></script>
+<script src="vendor/jsQR.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="icons.js"></script>
+<script src="config.js"></script>
+<script src="scanner.js"></script>
+<script src="ui.js"></script>
+<script src="app.js"></script>
+<script src="scan.js"></script>
+<script src="features.js"></script>
+<script src="i18n.js"></script>
+</body></html>
