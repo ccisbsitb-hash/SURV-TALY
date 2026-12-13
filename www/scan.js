@@ -1,290 +1,230 @@
-/* Scan page: reads sheets with scanner.js, lets a person verify, saves (or queues offline). */
-const mkQuestions = (s, p) => s.questions.slice(p * 10, p * 10 + 10).map((q, i) => ({skip: q.type === 'text', choices: q.choices, pos: j => pos(q, i, j)}));
-const findSheet = async id => { const r = await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle(); return r.error ? null : r.data };
-const isDuplicate = (old, s, base, n) => !!old && (old.survey_id !== s.id || old.answers.slice(base, base + n).some(a => a != null));
+/* ---------- Scanning: camera, reading photos, checking answers ---------- */
+const lookupSheet = async id => ok(await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle());
+const isDuplicate = (old, s, base, n) => !!old && (old.survey_id !== s.id || old.answers.slice(base, base+n).some(a => a != null));
+let session = [], done = new Set(), pending = null, stream = null, timer = null, readError = '';
+const chip = (t, cls = '') => { const e = $('#state'); if (e) { e.textContent = t; e.className = 'chip ' + cls; e.hidden = false } };
 
-let session = [], done = new Set(), pending = null, stream = null, timer = null, frames = [], frameKey = '', lastSave = null, wake = null, forceNext = false;
-function pace() {
-  const g = session.filter(x => x.cls === 'good'); if (g.length < 3) return '';
-  const mins = Math.max(1, (g[0].at - g[g.length - 1].at) / 60000); return ` <span class="chip">${Math.round(g.length / mins * 60)} sheets/hour</span>`;
-}
-function renderLog() {
-  const el = $('#log'); if (!el) return;
-  const n = c => session.filter(x => x.cls === c).length, g = +localStorage.getItem('goal') || 0, gb = $('#gbar');
-  if (gb) { gb.hidden = !g; if (g) gb.innerHTML = `<div class="goal"><i style="width:${Math.min(100, n('good') / g * 100)}%"></i></div><small class="muted">${n('good')} of ${g} sheets${n('good') >= g ? ' · goal reached!' : ''}</small>` }
-  el.innerHTML = session.length ? `<p><span class="chip ok">${icon('check', 14)} ${n('good')} saved</span> <span class="chip bad">${n('dup')} problem(s)</span>${pace()}</p>` + session.slice(0, 40).map(x => `<div class="log"><span class="${x.cls}">${x.status}</span> · sheet ${esc(x.id)}, page ${x.p + 1}</div>`).join('') : 'Nothing scanned yet.';
-}
 function record(id, p, status, cls) {
-  session.unshift({id, p, status, cls, at:Date.now()}); renderLog(); window.armLock?.();
-  const g = +localStorage.getItem('goal') || 0;
-  if (cls === 'good' && g && session.filter(x => x.cls === 'good').length === g) { beep(660, 880, 1100, 1320); buzz([60, 40, 60]); toast(`Goal reached: ${g} sheets!`, 'good') }
-}
-async function undoLast() {
-  const l = lastSave; if (!l) return toast('Nothing to undo.');
-  if (!confirm(`Undo the last save (sheet ${l.sheetId}, page ${l.p + 1})?`)) return;
-  try {
-    if (l.queueId != null) await Queue.del(l.queueId);
-    else if (l.prev === null) { const r = await db.from('responses').delete().eq('sheet_id', l.sheetId).eq('survey_id', l.surveyId); if (r.error) throw r.error }
-    else { const r = await db.from('responses').update({answers:l.prev}).eq('sheet_id', l.sheetId); if (r.error) throw r.error }
-  } catch (e) { return toast('Could not undo: ' + e.message, 'error') }
-  audit('Undid a scan', `Sheet ${l.sheetId}, page ${l.p + 1}`);
-  done.delete(`${l.sheetId}|${l.p}`); const k = session.findIndex(x => x.id === l.sheetId && x.p === l.p && x.cls === 'good'); if (k >= 0) session.splice(k, 1);
-  lastSave = null; renderLog(); queueNote(); if ($('#v')) $('#v').innerHTML = ''; toast('Undone. You can scan that sheet again.', 'good');
+  session.unshift({id, p, status, cls});
+  const el = $('#log'); if (!el) return;
+  const n = c => session.filter(x => x.cls === c).length;
+  el.innerHTML = `<div class="tally"><span>${n('good')} saved</span><span class="d">${n('dup')} problem(s)</span></div>` + session.slice(0, 40).map(x => `<div class="log"><span class="${x.cls}">${x.status}</span> · sheet ${esc(x.id)}, page ${x.p+1}</div>`).join('');
 }
 function reportDuplicate(id, p, old) {
-  beep(220, 180, 220); record(id, p, 'Duplicate ID, not saved', 'dup');
-  buzz([80, 60, 80]); toast(`Duplicate ID ${id}`, 'error'); audit('Duplicate scan detected', `Sheet ${id}, page ${p + 1}, first saved ${when(old.created_at)}`);
+  beep(220,180,220); record(id, p, 'Duplicate ID, not saved', 'dup');
+  toast(`Duplicate ID ${id}`); audit('Duplicate scan detected', `Sheet ${id}, page ${p+1}, first saved ${when(old.created_at)}`);
 }
-function onSaved(id, p, queued) { done.add(`${id}|${p}`); record(id, p, queued ? 'Saved on this phone (uploads when online)' : 'Saved', 'good') }
+function onSaved(id, p) { done.add(`${id}|${p}`); record(id, p, 'Saved', 'good'); const v = $('#viewer'); if (v) { v.classList.add('ok'); setTimeout(() => v.classList.remove('ok'), 900) } }
 function stopCamera() {
-  stream?.getTracks().forEach(t => t.stop()); stream = null; try { wake?.release() } catch {} wake = null; if ($('#zoom')) $('#zoom').hidden = true; frames = []; frameKey = '';
-  const b = $('#sbox'); if (b) b.hidden = true; const l = $('#live'); if (l) l.innerHTML = icon('camera') + ' Start live scanning';
+  stream?.getTracks().forEach(t => t.stop()); stream = null;
+  const v = $('#cam'); if (v) { v.hidden = true; v.srcObject = null }
+  const i = $('#idle'); if (i) i.hidden = false;
+  const c = $('#state'); if (c) c.hidden = true;
+  const vw = $('#viewer'); if (vw) { vw.style.aspectRatio = ''; vw.style.maxWidth = '' }
+  const b = $('#live'); if (b) b.innerHTML = ico('Scan') + 'Start camera';
 }
-async function queueNote() {
-  const n = await Queue.count(), el = $('#qbanner'); if (!el) return;
-  el.innerHTML = n ? `<div class="banner"><span>${icon('offline')} ${n} sheet(s) saved on this phone, waiting to upload.</span><button id="syncnow" class="sm">${icon('sync', 16)} Upload now</button></div>` : '';
-  if ($('#syncnow')) $('#syncnow').onclick = async () => { if (!navigator.onLine) return toast('No internet yet.', 'error'); await syncQueue(); queueNote() };
-}
+addEventListener('pagehide', stopCamera);
 
+/* ----- Scan page ----- */
 async function scan() {
   stopCamera(); clearInterval(timer);
   await load();
-  session = []; done = new Set(); pending = null; frames = [];
-  const open = surveys.filter(s => !s.archived), queue = [];
-  main.innerHTML = `<div class="page-head"><div><h2>Scan sheets</h2><p>Flat page, good light, all four black squares in view.</p></div></div><div id="qbanner"></div>
-  <section><div class="row"><label style="flex:1;min-width:210px">Survey<select id="s" style="width:100%">${options(open)}</select></label><label>Page<input id="pg" type="number" min="1" value="1" style="width:84px"></label><label>Goal<input id="goal" type="number" min="0" placeholder="sheets" value="${esc(localStorage.getItem('goal') || '')}" style="width:96px"></label></div><div id="gbar" hidden></div>
-  <p class="muted"><small>The page number is only used when a QR code cannot be read.</small></p>
-  <div class="row"><button id="live">${icon('camera')} Start live scanning</button><button id="hand" class="ghost">${icon('keyboard')} Type answers by hand</button><button id="intv" class="ghost">${icon('users')} Interview mode</button></div>
-  <div class="scanbox" id="sbox" hidden style="margin-top:12px"><video id="cam" playsinline muted></video><div class="frame"><i></i><i></i><i></i><i></i></div><div class="tools"><button id="snap" class="ghost" aria-label="Capture now">${icon('zap')}</button><button id="torch" class="ghost" hidden aria-label="Flashlight">${icon('torch')}</button></div><div class="hint" id="state"></div></div><input id="zoom" type="range" hidden aria-label="Zoom" style="width:100%;margin:8px 0">
-  <div class="grid2" style="margin-top:8px"><label>Take a photo <input id="f1" type="file" accept="image/*" capture="environment"></label><label>Or choose photos from the gallery (many allowed) <input id="many" type="file" accept="image/*" multiple></label></div>
-  </section><div id="v"></div><div id="parkbox"></div><section id="logbox" class="flat"><h3>This session</h3><div class="row"><button class="ghost sm" data-undo>${icon('undo', 16)} Undo last save</button><button id="slog" class="ghost sm">${icon('download', 16)} Download list</button></div><div id="log" class="muted">Nothing scanned yet.</div></section>`;
-  queueNote();
-  const un = e => { if (e.target.closest('[data-undo]')) undoLast() }; $('#v').onclick = un; $('#logbox').onclick = un;
-  $('#goal').onchange = e => { localStorage.setItem('goal', Math.max(0, +e.target.value || 0)); renderLog() };
-  $('#slog').onclick = () => { if (!session.length) return toast('Nothing scanned yet.'); const q = v => `"${String(v).replace(/"/g, '""')}"`; saveFile('scan-session.csv', '\ufeff' + [['Sheet ID', 'Page', 'Result'], ...session.slice().reverse().map(x => [x.id, x.p + 1, x.status])].map(r => r.map(q).join(',')).join('\r\n'), 'text/csv') };
-  $('#snap').onclick = () => { forceNext = true; const el = $('#state'); if (el) el.textContent = 'Capturing…' };
-  renderLog(); parkNote();
-  $('#intv').onclick = interview;
-  $('#hand').onclick = () => { const s = surveys.find(x => x.id === $('#s').value); if (s) openEditor(s, null, $('#v'), () => toast('Saved. Ready for the next sheet.', 'good')) };
+  session = []; done = new Set(); pending = null;
+  const queue = []; let busy = false, lastKey = '', lastPts = null, still = 0, holdOff = 0;
+  main.innerHTML = `<h2>Scan sheets</h2>
+  <section><ol class="steps"><li><b>1</b>Pick the survey</li><li><b>2</b>Show the sheet</li><li><b>3</b>Check &amp; save</li></ol>
+    <label>Survey <select id="s">${options(surveys.filter(s => !s.archived))}</select></label>
+    <details><summary>Page number</summary><p class="muted"><small>Used only when the QR code cannot be read.</small></p><input id="pg" type="number" min="1" value="1"></details></section>
+  <section><div class="viewer" id="viewer"><video id="cam" playsinline muted hidden></video><canvas class="ov" id="ov"></canvas>
+      <div class="idle" id="idle"><div>${ico('Scan')}Camera is off<br><small>Start it to scan many sheets, one after another.</small></div></div><div class="chip" id="state" hidden></div></div>
+    <div class="actions"><button id="live">${ico('Scan')}Start camera</button>
+      <label class="btn ghost">${ico('Scan')}Take photo<input id="shot" type="file" accept="image/*" capture="environment"></label>
+      <label class="btn ghost">${ico('Image')}Choose photos<input id="photos" type="file" accept="image/*" multiple></label>
+      <button id="hand" class="ghost">${ico('Keyboard')}Type by hand</button></div>
+    <p class="muted"><small>Keep all four black squares in view. Clean sheets save by themselves; unclear ones wait for you to check.</small></p><div id="log"></div></section><div id="v"></div>`;
   const sound = () => { audio ||= new AudioContext(); audio.resume() };
-  ['f1', 'many'].forEach(id => $('#' + id).onclick = sound);
-  $('#f1').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) read(f) };
-  $('#many').onchange = e => { queue.push(...e.target.files); e.target.value = ''; toast(`${queue.length} photo(s) queued`) };
-  const video = $('#cam'), cv = document.createElement('canvas'), state = t => { const el = $('#state'); if (el) el.textContent = t };
+  $('#hand').onclick = () => { const s = surveys.find(x => x.id === $('#s').value); if (s) openEditor(s, null, $('#v'), () => toast('Saved. Ready for the next sheet.')) };
+  $('#shot').onclick = $('#photos').onclick = sound;
+  $('#shot').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) read(f) };
+  $('#photos').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length === 1) read(fs[0]); else queue.push(...fs) };
+  const video = $('#cam'), cv = document.createElement('canvas');
   $('#live').onclick = async () => {
     if (stream) return stopCamera();
     sound();
-    try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1440}}}) }
-    catch { return toast('Cannot open the camera. Allow camera access, or use photos instead.', 'error') }
-    video.srcObject = stream; $('#sbox').hidden = false; await video.play(); $('#live').innerHTML = icon('x') + ' Stop scanning';
-    const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities?.() || {};
-    tr.applyConstraints?.({advanced:[{focusMode:'continuous'}]}).catch(() => {});
-    try { wake = await navigator.wakeLock?.request('screen') } catch {}
-    if (cap.zoom) { const z = $('#zoom'); z.min = cap.zoom.min; z.max = cap.zoom.max; z.step = cap.zoom.step || .1; z.value = tr.getSettings?.().zoom || cap.zoom.min; z.hidden = false; z.oninput = () => tr.applyConstraints({advanced:[{zoom:+z.value}]}).catch(() => {}) }
-    if (cap.torch) { $('#torch').hidden = false; let on = false; $('#torch').onclick = () => tr.applyConstraints({advanced:[{torch:on = !on}]}).catch(() => {}) }
+    try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1080}}}) }
+    catch { return alert('Cannot open the camera. Allow camera access, or choose photos instead.') }
+    video.srcObject = stream; await video.play();
+    const r = video.videoWidth / video.videoHeight, vw = $('#viewer');
+    vw.style.aspectRatio = r; vw.style.maxWidth = `min(100%, ${62 * r}vh)`;
+    video.hidden = false; $('#idle').hidden = true; chip('Looking for a sheet…');
+    $('#live').innerHTML = ico('Scan') + 'Stop camera'; still = 0; lastPts = null;
+  };
+  const paint = (q, w, h, color) => {
+    const o = $('#ov'); if (!o) return; o.width = w; o.height = h;
+    const c = o.getContext('2d'); if (!q) return;
+    c.lineWidth = Math.max(3, w / 220); c.strokeStyle = c.fillStyle = color;
+    c.beginPath(); q.forEach((p,i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.closePath(); c.stroke();
+    q.forEach(p => { c.beginPath(); c.arc(p.x, p.y, p.size * .6, 0, 7); c.fill() });
   };
   const tick = async () => {
     if (!video.isConnected) { clearInterval(timer); return stopCamera() }
     if (pending && !$('#ok')) pending = null;
-    if (stream) window.armLock?.();
-    if (busy) return;
-    if (pending || $('#ok')) return state('Check the sheet below, then confirm or rescan.');
+    if (busy || pending || $('#ok')) { if (stream && (pending || $('#ok'))) chip('Check the sheet below, then confirm or rescan.', 'warn'); return }
     busy = true;
     try {
       if (queue.length) {
-        state(`Reading photo, ${queue.length - 1} left…`);
+        chip(`Reading photo, ${queue.length - 1} left…`);
         const file = queue.shift(), r = await read(file, true);
         if (r === 'review') pending = file.name;
-        if (r === 'fail') record(file.name, 0, 'Could not read', 'dup');
+        if (r === 'fail') record(file.name, 0, 'Could not read: ' + readError, 'dup');
       } else if (stream && video.videoWidth) {
-        const k = Math.min(1, 1400 / Math.max(video.videoWidth, video.videoHeight));
-        cv.width = video.videoWidth * k | 0; cv.height = video.videoHeight * k | 0; cv.getContext('2d', {willReadFrequently:true}).drawImage(video, 0, 0, cv.width, cv.height);
-        const force = forceNext; forceNext = false; const r = await read(cv, true, force), box = $('#sbox');
-        box.classList.toggle('lock', r === 'wait' || r === 'review');
-        if (r === 'noqr') { state('Looking for a sheet…'); frames = [] }
-        else if (r === 'done') state('Already handled. Show the next sheet.');
-        else if (r === 'wait') state('Hold still…');
-        else if (r === 'fail') state('Move closer so all four black squares are in view.');
-        else if (r === 'review') { pending = frameKey; $('#v').scrollIntoView({behavior:'smooth'}) }
-      } else state('');
-    } catch (e) { state('Scan error: ' + (e.message || e)) }
+        const k = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)), w = cv.width = Math.round(video.videoWidth * k), h = cv.height = Math.round(video.videoHeight * k);
+        const x = cv.getContext('2d', {willReadFrequently:true}); x.drawImage(video, 0, 0, w, h);
+        const d = x.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+        for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = d[j] * .3 + d[j+1] * .59 + d[j+2] * .11;
+        const code = jsQR(d, w, h), q = ScanLib.findMarks(g, w, h, code?.location);
+        if (!q) { paint(null, w, h); lastPts = null; still = 0; return chip('Looking for the sheet… keep all 4 black squares in view') }
+        const move = lastPts ? Math.max(...q.map(p => Math.min(...lastPts.map(o => Math.hypot(p.x - o.x, p.y - o.y))))) / w : 1; lastPts = q;
+        if (!code) { paint(q, w, h, '#f59e0b'); still = 0; return chip('Sheet found. Move a little closer so the QR code reads.', 'warn') }
+        const [, id, p] = code.data.split('|'), key = `${id}|${+p}`;
+        if (done.has(key)) { paint(q, w, h, '#22c55e'); return chip('Already handled. Show the next sheet.', 'good') }
+        still = key === lastKey && move < .006 ? still + 1 : 0; lastKey = key;
+        if (still < 1) { paint(q, w, h, '#f59e0b'); return chip('Hold still…') }
+        if (Date.now() < holdOff) { paint(q, w, h, '#ef4444'); return chip(readError || 'Could not read. Adjust the sheet.', 'bad') }
+        paint(q, w, h, '#22c55e'); chip('Reading…', 'good');
+        const r = await read(cv, true);
+        if (r === 'fail') { holdOff = Date.now() + 2500; chip(readError, 'bad') }
+        if (r === 'dup') { done.add(key); chip('Duplicate ID, not saved', 'bad') }
+        if (r === 'saved') chip('Saved ✓ Show the next sheet', 'good');
+        if (r === 'review') { pending = key; $('#v').scrollIntoView({behavior:'smooth'}) }
+      }
+    } catch (e) { chip('Scan error: ' + (e.message || e), 'bad') }
     finally { busy = false }
   };
-  let busy = false; timer = setInterval(tick, 500);
+  timer = setInterval(tick, 600);
 }
 
-const rowCrop = (F, i, h = 70) => {
-  const c = document.createElement('canvas'); c.width = 900; c.height = h; const x = c.getContext('2d'), d = x.createImageData(900, h);
-  for (let y = 0; y < h; y++) for (let xx = 0; xx < 900; xx++) { const n = (y * 900 + xx) * 4, v = F[(285 + i * 100 + y) * Scanner.SW + 60 + xx]; d.data[n] = d.data[n + 1] = d.data[n + 2] = v; d.data[n + 3] = 255 }
+/* ----- Reading one photo ----- */
+function rowImage(at, i) {                       // the strip of paper holding question i, straightened
+  const W = 900, H = 56, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), d = x.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const n = (y * W + xx) * 4; d.data.fill(at(60 + xx, 316 + i * 100 + y), n, n + 3); d.data[n+3] = 255 }
   x.putImageData(d, 0, 0); return c;
-};
-function textCrop(F, i) {
-  const W = 830, h = 40, c = document.createElement('canvas'); c.width = W * 2 + 40; c.height = h * 2 + 40;
-  const x2 = c.getContext('2d'); x2.fillStyle = '#fff'; x2.fillRect(0, 0, c.width, c.height); let dark = 0;
-  const top = 316 + i * 100, d = x2.createImageData(W * 2, h * 2);
-  for (let y = 0; y < h * 2; y++) for (let x = 0; x < W * 2; x++) { const v = F[Math.round(top + y / 2) * Scanner.SW + Math.round(90 + x / 2)], o = (y * W * 2 + x) * 4; if (v < 150) dark++; d.data[o] = d.data[o + 1] = d.data[o + 2] = v < 150 ? 0 : 255; d.data[o + 3] = 255 }
-  x2.putImageData(d, 20, 20); return dark / (W * h * 4) > .003 ? c : null;
 }
-
-async function read(file, auto, force, parkItem) {
-  const live = auto && file instanceof HTMLCanvasElement, vote = live && !force;
-  const img = await createImageBitmap(file), k = Math.min(1, (live ? 1400 : 1800) / Math.max(img.width, img.height));
-  const cv = document.createElement('canvas'), w = cv.width = img.width * k | 0, h = cv.height = img.height * k | 0;
+function straightSheet(at, part, res) {          // whole sheet, straightened, with what was detected drawn on top
+  const W = 520, H = Math.round(W * 1.414), sc = 1000 / W, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), d = x.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const n = (y * W + xx) * 4; d.data.fill(at(xx * sc, y * sc), n, n + 3); d.data[n+3] = 255 }
+  x.putImageData(d, 0, 0); x.lineWidth = 3;
+  part.forEach((q,i) => { const r = res.rows[i]; if (!r) return;
+    r.picks.forEach(j => { const [X, Y] = pos(q, i, j); x.strokeStyle = r.issue ? '#e08a00' : '#16a34a'; x.beginPath(); x.arc(X / sc, Y / sc, 11, 0, 7); x.stroke() });
+    if (r.issue && !r.picks.length) { x.strokeStyle = '#e08a00'; x.strokeRect(8, (316 + i * 100) / sc, W - 16, 52 / sc) } });
+  return c.toDataURL('image/jpeg', .8);
+}
+async function read(file, auto) {
+  const fail = msg => { readError = msg; beep(220, 180); if (!auto) alert(msg); return 'fail' };
+  const img = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(img.width, img.height));
+  const cv = document.createElement('canvas'), w = cv.width = Math.round(img.width * k), h = cv.height = Math.round(img.height * k);
   const cx = cv.getContext('2d', {willReadFrequently:true}); cx.drawImage(img, 0, 0, w, h);
   const px = cx.getImageData(0, 0, w, h), g = new Uint8Array(w * h);
-  for (let i = 0; i < g.length; i++) g[i] = px.data[i * 4] * .3 + px.data[i * 4 + 1] * .59 + px.data[i * 4 + 2] * .11;
-  const chosen = surveys.find(x => x.id === $('#s')?.value), chosenP = Math.max(0, +($('#pg')?.value || 1) - 1);
-  const r = Scanner.analyze(g, w, h, {jsQR, rgba:px.data, live: vote, skip: d => !force && done.has(d.split('|')[1] + '|' + +(d.split('|')[2] || 0)), questions: chosen && chosen.questions.slice(chosenP * 10, chosenP * 10 + 10).length ? mkQuestions(chosen, chosenP) : undefined});
-  if (!r.ok) {
-    if (live) return r.reason === 'squares' || r.reason === 'far' ? 'fail' : r.reason;
-    beep(220, 180);
-    if (!auto) alert(r.reason === 'far' ? 'The sheet is too small in the photo. Move closer so it fills the screen.' : 'Could not find the four black squares. Retake it flat, sharp, with all four corners visible.');
-    return 'fail';
-  }
-  const [surveyId, sheetId, pg] = r.qr ? r.qr.split('|') : [chosen?.id, ''];
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = px.data[j] * .3 + px.data[j+1] * .59 + px.data[j+2] * .11;
+  const code = jsQR(px.data, w, h);
+  const [surveyId, sheetId, pg] = code ? code.data.split('|') : [$('#s').value, ''];
   const s = surveys.find(x => x.id === surveyId && !x.archived);
-  if (!s) { beep(220, 180); if (!auto) alert('This sheet belongs to a survey that is archived or not in this account.'); return 'fail' }
-  const p = r.qr ? +(pg || 0) : chosenP, base = p * 10, part = s.questions.slice(base, base + 10);
-  if (!part.length) { if (!auto) alert('Wrong page number.'); return 'fail' }
-  const qs = mkQuestions(s, p), key = `${sheetId}|${p}`;
-  let rows = chosen && s.id === chosen.id && p === chosenP && r.rows ? r.rows : Scanner.readQuestions(r.F, qs);
-  if (vote) { // vote across several frames of the same sheet
-    if (key !== frameKey) { frames = []; frameKey = key }
-    frames.push(rows); if (frames.length > 5) frames.shift();
-    if (frames.length < 3) return 'wait';
-    const cons = Scanner.consensus(frames, qs);
-    if (cons.some(c => c && c.spread > 0.3)) { frames.shift(); return 'wait' }
-    rows = cons; frames = [];
-  }
+  if (!s) return fail('This sheet belongs to a survey that is archived or not found.');
+  const found = ScanLib.findSheet(g, w, h, code?.location);
+  if (!found) return fail('Could not see all four black squares. Lay the sheet flat and keep the whole page in the photo.');
+  const p = code ? +(pg || 0) : $('#pg').value - 1, base = p * 10, part = s.questions.slice(base, base + 10);
+  if (!part.length) return fail('Wrong page number.');
+  const at = ScanLib.sampler(g, w, h, found.H), res = ScanLib.analyzePage(at, part);
+  if (res.scale < .5 && res.quality < .6) return fail('The sheet is too small in the photo. Move closer so it fills the screen.');
+  if (res.quality < .6) return fail('The photo is blurry or the sheet is bent, so the circles do not line up. Retake it flat and sharp.');
   if (sheetId) {
-    const old = await findSheet(sheetId);
+    const old = await lookupSheet(sheetId);
     if (isDuplicate(old, s, base, part.length)) {
       reportDuplicate(sheetId, p, old);
-      if ((auto && !force) || !confirm(`Duplicate questionnaire ID ${sheetId}: this page was already saved ${when(old.created_at)}. Open it anyway to replace it?`)) return 'dup';
+      if (auto || !confirm(`Duplicate questionnaire ID ${sheetId}: this page was already saved ${when(old.created_at)}. Open it anyway to replace it?`)) return 'dup';
     }
   }
-  if (!live) $('#s') && ($('#s').value = s.id);
-  const judged = part.map((q, i) => q.type === 'text' ? null : Scanner.judge(q.type === 'multi', rows[i].inks));
-  const flagOf = j => !!j && (!!j.issue || j.conf === 'Low');
-  const flagged = judged.filter(flagOf).length, written = part.filter(q => q.type === 'text').length;
-  const sheetImg = document.createElement('canvas'); sheetImg.width = Scanner.SW; sheetImg.height = Scanner.SH;
-  { const x = sheetImg.getContext('2d'), d = x.createImageData(Scanner.SW, Scanner.SH); for (let i = 0; i < r.F.length; i++) { d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = r.F[i]; d.data[i * 4 + 3] = 255 } x.putImageData(d, 0, 0) }
-  const q = r.quality, chip = (ok, good, bad) => `<span class="chip ${ok ? 'ok' : 'warn'}">${ok ? good : bad}</span>`;
-  beep(880, 1320);
-  $('#v').innerHTML = `<section><div class="page-head" style="margin:0 0 6px"><div><h3 style="margin:0">Check the answers</h3><p id="sum"></p></div><div class="row"><button id="only" class="ghost sm">Flagged only</button><button id="park" class="ghost sm">${icon('archive', 16)} Park for later</button><button id="again" class="ghost sm">${icon('undo', 16)} Rescan</button></div></div>
-    <div class="meter">${chip(!q.blurry, 'Sharp photo', 'Blurry: retake for best accuracy')}${chip(!q.dim, 'Good light', 'Low contrast: add light')}${chip(!r.uncertain, r.qr ? 'QR read' : 'Page turned the right way', 'Could not confirm the page direction')}</div>
-    <details style="margin-top:10px"><summary>Straightened page</summary><img src="${sheetImg.toDataURL('image/jpeg', .7)}" alt="Straightened sheet"></details>
-    <label>Sheet ID <input id="sid" value="${esc(sheetId)}"></label>
-  </section>`
-  + part.map((qq, i) => {
-    if (qq.type === 'text') return `<section class="flag"><b>${base + i + 1}. ${esc(qq.text)}</b><br><img class="rowimg" data-crop="${i}" alt="Written answer from the sheet"><textarea data-q="${i}" placeholder="Check or type the written answer"></textarea></section>`;
-    const j = judged[i], inks = rows[i].inks, cls = j.conf === 'High' && !j.issue ? 'ok' : j.conf === 'Low' ? 'bad' : 'warn';
-    return `<section data-row="${i}" class="${flagOf(j) ? 'flag' : ''}"><div class="row" style="justify-content:space-between;align-items:flex-start"><b>${base + i + 1}. ${esc(qq.text)}</b><span class="chip ${cls}">${esc(j.issue || (j.conf === 'High' ? 'Clear' : 'Check'))}</span></div>
-      <img class="rowimg" src="${rowCrop(r.F, i).toDataURL('image/jpeg', .7)}" alt="Answer row from the sheet">${qq.choices.map((c, jx) => `<label><input type="checkbox" data-q="${i}" value="${jx}" ${j.selected.includes(jx) ? 'checked' : ''}>${esc(c)} <small>(${Math.round(inks[jx] * 100)}% shaded)</small></label>`).join('')}</section>`;
-  }).join('') + `<button id="ok">${icon('check')} Confirm and save</button>`;
-  // written answers: read on the phone (free OCR); always check them
-  const crops = part.map((qq, i) => qq.type === 'text' ? [i, textCrop(r.F, i)] : null).filter(Boolean);
-  crops.forEach(([i, c]) => { const im = $(`img[data-crop="${i}"]`); im.src = (c || textCrop(r.F, i) || rowCrop(r.F, i, 50)).toDataURL() });
-  readText(crops.filter(([, c]) => c), live);
-  $('#sum').textContent = flagged ? `${flagged} question(s) need a look. Check written answers too.` : written ? 'Marks look clear. Please check the written answers.' : 'All marks look clear.';
+  $('#s').value = s.id; beep(880, 1320);
+  const rows = part.map((q,i) => {
+    if (q.type === 'text') return `<section class="q flag"><div class="qhead"><span class="qn">${base+i+1}</span><div class="qt">${esc(q.text)}</div><span class="badge warn">Written answer</span></div><img data-crop="${i}" alt="Written answer from the sheet"><textarea data-q="${i}" placeholder="Check or type the written answer"></textarea></section>`;
+    const r = res.rows[i], bad = r.issue === 'More than one mark' || r.issue === 'Unanswered';
+    return `<section class="q ${r.issue ? 'flag' : ''}"><div class="qhead"><span class="qn">${base+i+1}</span><div class="qt">${esc(q.text)}</div><span class="badge ${r.issue ? (bad ? 'bad' : 'warn') : ''}">${r.issue || (r.conf === 'High' ? 'Clear' : 'OK')}</span></div>
+      <img src="${rowImage(at, i).toDataURL('image/jpeg', .8)}" alt="Answer row from the sheet">
+      <div class="chips">${q.choices.map((c,j) => `<label class="chip-c"><input type="checkbox" data-q="${i}" value="${j}" ${r.picks.includes(j) ? 'checked' : ''}><span>${esc(c)} <small>${Math.round(r.fills[j] * 100)}%</small></span></label>`).join('')}</div></section>`;
+  }).join('');
+  $('#v').innerHTML = `<section><div class="qhead"><h2 style="margin:0;flex:1">Check answers</h2></div><div class="vgrid"><div><img class="rect" src="${straightSheet(at, part, res)}" alt="Straightened sheet">
+    <div class="legend"><span><i style="background:#16a34a"></i>read</span><span><i style="background:#e08a00"></i>please check</span></div></div>
+    <div><p id="sum" class="summary"></p><label>Sheet ID <input id="sid" value="${esc(sheetId)}"></label><div class="row"><button id="only" class="ghost">Show flagged only</button><button id="again" class="ghost">Rescan</button></div></div></div></section>${rows}
+    <div class="actionbar"><button id="ok">Confirm and save</button></div>`;
+  const flagged = res.rows.filter(r => r && r.issue).length, hasText = part.some(q => q.type === 'text');
+  const sum = $('#sum'); sum.textContent = flagged ? `${flagged} marked question(s) need checking${hasText ? ', and please check the written answers' : ''}.` : hasText ? 'All marks look clear. Please check the written answers.' : 'All marks look clear. Confirm to save.';
+  sum.classList.toggle('allgood', !flagged && !hasText);
   let only = false;
-  $('#only').onclick = () => { only = !only; $('#only').textContent = only ? 'Show all' : 'Flagged only'; $$('#v section[data-row]').forEach(el => el.hidden = only && !el.classList.contains('flag')) };
-  $('#again').onclick = () => { $('#v').innerHTML = ''; pending = null; scrollTo(0, 0) };
-  $('#park').onclick = async () => {
-    try { await Park.add({data:cv.toDataURL('image/jpeg', .85), at:Date.now(), title:s.title, sheet:sheetId}); if (parkItem) await Park.del(parkItem.id) } catch { return toast('Could not park this sheet on the phone.', 'error') }
-    done.add(key); $('#v').innerHTML = ''; pending = null; parkNote(); toast('Parked. Scan the next sheet.', 'good');
+  $('#only').onclick = () => {
+    only = !only; $('#only').textContent = only ? 'Show all' : 'Show flagged only';
+    $$('#v .q').forEach(el => el.hidden = only && !el.classList.contains('flag'));
   };
-  const clean = () => !flagged && sheetId && !written && !q.blurry && !q.dim && !r.uncertain;
+  $('#again').onclick = () => { $('#v').innerHTML = ''; scrollTo(0, 0) };
+  const clean = () => !flagged && sheetId && !hasText;
   $('#ok').onclick = async () => {
-    const answers = part.map((qq, i) => qq.type === 'text' ? $(`textarea[data-q="${i}"]`).value.trim() : [...document.querySelectorAll(`input[data-q="${i}"]:checked`)].map(x => +x.value));
-    if (part.some((qq, i) => !['multi', 'text'].includes(qq.type) && answers[i].length > 1)) return alert('Keep only one answer on single-answer questions.');
+    const answers = part.map((q,i) => q.type === 'text' ? $(`textarea[data-q="${i}"]`).value.trim() : [...document.querySelectorAll(`input[data-q="${i}"]:checked`)].map(x => +x.value));
+    if (part.some((q,i) => !['multi','text'].includes(q.type) && answers[i].length > 1)) return alert('Keep only one answer on single-answer questions.');
     const id = $('#sid').value.trim(); if (!id) return alert('Enter the sheet ID.');
-    let old = null; try { old = await findSheet(id) } catch {}
+    const old = ok(await db.from('responses').select('survey_id,answers,created_at').eq('sheet_id', id).maybeSingle());
     if (old && old.survey_id !== s.id) return reportDuplicate(id, p, old), alert('Duplicate: this sheet ID belongs to another survey.');
     if (old && old.answers.slice(base, base + part.length).some(a => a != null) && !confirm(`Duplicate questionnaire ID ${id}: this page is already saved. Replace its answers?`)) return;
-    const all = s.questions.map((_, i) => i >= base && i < base + part.length ? answers[i - base] : old?.answers[i] ?? null);
-    if (flagged && !auto && !confirm(`${flagged} question(s) were flagged. Have you checked them?`)) return;
+    const all = s.questions.map((_,i) => i >= base && i < base + part.length ? answers[i - base] : old?.answers[i] ?? null);
+    if (flagged && !confirm(`${flagged} question(s) were flagged. Have you checked them?`)) return;
     $('#ok').disabled = true;
-    const path = `${s.id}/${id}-p${p + 1}.jpg`, blob = await new Promise(res => sheetImg.toBlob(res, 'image/jpeg', .82));
-    let queued = false, qid = null;
-    try {
-      const up = await db.storage.from('scans').upload(path, blob, {upsert:true}); if (up.error) throw up.error;
-      const res = await db.from('responses').upsert({survey_id:s.id, sheet_id:id, answers:all, image_path:path}, {onConflict:'sheet_id'}); if (res.error) throw res.error;
-    } catch (e) {
-      if (!isOfflineError(e)) { $('#ok').disabled = false; return alert(e.message) }
-      qid = await Queue.add({surveyId:s.id, sheetId:id, answers:all, path, blob, at:Date.now()}); queued = true; queueNote();
-    }
-    beep(660, 880, 1100); buzz(60); lastSave = {surveyId:s.id, sheetId:id, p, prev:old ? old.answers : null, queueId:queued ? qid : null};
-    $('#v').innerHTML = `<section>${queued ? icon('offline') + ' No internet: saved on this phone. It uploads by itself when you are online. ' : ''}${all.includes(null) ? `Page ${p + 1} saved. Scan page ${all.indexOf(null) / 10 + 1 | 0} of this sheet next.` : 'Complete. Scan the next sheet.'} <button class="ghost sm" data-undo>${icon('undo', 16)} Undo</button></section>`;
-    onSaved(id, p, queued); pending = null;
-    if (parkItem) { await Park.del(parkItem.id).catch(() => {}); parkNote() }
+    const path = `${s.id}/${id}-p${p+1}.jpg`, blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .8));
+    const up = await db.storage.from('scans').upload(path, blob, {upsert:true});
+    const out = up.error ? up : await db.from('responses').upsert({survey_id:s.id, sheet_id:id, answers:all, image_path:path}, {onConflict:'sheet_id'});
+    if (out.error) { $('#ok').disabled = false; return alert(out.error.message) }
+    beep(660, 880, 1100);
+    $('#v').innerHTML = `<section class="summary allgood">${all.includes(null) ? `Page ${p+1} saved. Scan page ${all.indexOf(null) / 10 + 1 | 0} of this sheet.` : 'Complete. Scan the next sheet.'}</section>`;
+    onSaved(id, p);
   };
-  if (auto && !force && localStorage.getItem('noauto') !== '1' && clean()) { await $('#ok').onclick(); return 'saved' }
+  if (auto && clean()) { await $('#ok').onclick(); return 'saved' }
+  if (flagged || hasText) helpWithUnclear(part, res, at);       // runs in the background while the person reviews
   return 'review';
 }
 
-const ocrLib = () => window.Tesseract ? Promise.resolve() : new Promise((done, fail) => {
-  const e = document.createElement('script'); e.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'; e.onload = done; e.onerror = fail; document.head.append(e);
-});
-async function readText(jobs, live) {
-  if (!jobs.length) return;
-  const btn = $('#ok'); btn.disabled = true; btn.textContent = 'Reading written answers…';
-  const boxes = jobs.map(([i]) => $(`textarea[data-q="${i}"]`));
+/* ----- Reading handwriting (on-device OCR) ----- */
+async function helpWithUnclear(part, res, at) {
+  const btn = $('#ok'); if (!btn) return;
+  btn.disabled = true; btn.textContent = 'Reading written answers…';
   try {
-    await ocrLib(); const w = await Tesseract.createWorker('eng'); await w.setParameters({tessedit_pageseg_mode:'7'});
-    for (const [n, [, c]] of jobs.entries()) { const {data} = await w.recognize(c); if (!boxes[n].value) boxes[n].value = data.text.trim() }
+    await readHandwriting(part, at);
+  } catch {}
+  const b = $('#ok'); if (b) { b.disabled = false; b.textContent = 'Confirm and save' }
+}
+const ocrLib = () => window.Tesseract ? Promise.resolve() : new Promise((done, fail) => {
+  const e = document.createElement('script');
+  e.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  e.onload = done; e.onerror = fail; document.head.append(e);
+});
+async function readHandwriting(part, at) {
+  const jobs = [];
+  part.forEach((q,i) => {
+    if (q.type !== 'text') return;
+    const top = 316 + i * 100, W = 830, h = 40, c = document.createElement('canvas'); c.width = W * 2 + 40; c.height = h * 2 + 40;
+    const x2 = c.getContext('2d'); x2.fillStyle = '#fff'; x2.fillRect(0, 0, c.width, c.height);
+    const v = []; for (let y = 0; y < h * 2; y++) for (let x = 0; x < W * 2; x++) v.push(at(90 + x / 2, top + y / 2));
+    const paper = [...v].sort((a, b) => a - b)[v.length * .9 | 0];
+    let dark = 0; x2.fillStyle = '#000';
+    v.forEach((p, n) => { if (p < paper * .7) { dark++; x2.fillRect(20 + n % (W * 2), 20 + (n / (W * 2) | 0), 1, 1) } });
+    $(`img[data-crop="${i}"]`).src = c.toDataURL();
+    if (dark / v.length <= .003) return;
+    jobs.push({c, box:$(`textarea[data-q="${i}"]`)});
+  });
+  if (!jobs.length) return;
+  try {
+    await ocrLib();
+    const w = await Tesseract.createWorker('eng');
+    await w.setParameters({tessedit_pageseg_mode:'7'});
+    for (const j of jobs) { const {data} = await w.recognize(j.c); if (!j.box.value) j.box.value = data.text.trim() }
     await w.terminate();
-  } catch (e) { toast('Could not read the written answers. Please type them.', 'error') }
-  if ($('#ok')) { $('#ok').disabled = false; $('#ok').innerHTML = icon('check') + ' Confirm and save' }
-}
-addEventListener('pagehide', stopCamera);
-
-/* Sheets set aside to check later, so a doubtful sheet never blocks the line. */
-const dataToBlob = u => { const [h, b] = u.split(','), bin = atob(b), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], {type:h.match(/:(.*?);/)[1]}) };
-async function parkNote() {
-  const el = $('#parkbox'); if (!el) return;
-  const items = await Park.all().catch(() => []);
-  el.innerHTML = items.length ? `<section><h3>${icon('archive')} Parked sheets (${items.length})</h3>${items.map(it => `<div class="log row" style="justify-content:space-between"><span>${esc(it.title || 'Sheet')} <small class="muted">· ${esc(it.sheet || 'no ID')} · ${esc(when(new Date(it.at).toISOString()))}</small></span><span><button class="sm" data-pk="${it.id}">Open</button> <button class="ghost sm" data-pd="${it.id}">Delete</button></span></div>`).join('')}</section>` : '';
-  el.onclick = async e => {
-    const b = e.target.closest('button'); if (!b) return;
-    const id = +(b.dataset.pk || b.dataset.pd), it = items.find(x => x.id === id); if (!it) return;
-    if (b.dataset.pd) { if (confirm('Delete this parked sheet?')) { await Park.del(id); parkNote() } return }
-    const r = await read(dataToBlob(it.data), false, false, it); if (r === 'fail') toast('Could not read the parked photo.', 'error');
-  };
-}
-
-/* Interview mode: ask the questions out loud and tap the answers. No paper needed. */
-function interview() {
-  const s = surveys.find(x => x.id === $('#s').value); if (!s) return toast('Choose a survey first.', 'error');
-  const qs = s.questions, ans = qs.map(q => q.type === 'text' ? '' : []), host = $('#v'); let i = 0, first = true;
-  const step = d => { i = Math.min(qs.length, Math.max(0, i + d)); draw() };
-  const finish = () => {
-    host.innerHTML = `<section><h3>Review</h3>${qs.map((q, k) => `<div class="log"><small class="muted">${k + 1}. ${esc(q.text)}</small><br><b>${q.type === 'text' ? esc(ans[k] || '—') : (ans[k].map(j => esc(q.choices[j])).join(', ') || '—')}</b></div>`).join('')}<div class="row" style="margin-top:10px"><button class="ghost" id="ib">Back</button><button id="isv">${icon('check')} Save interview</button></div></section>`;
-    $('#ib').onclick = () => { i = qs.length - 1; draw() };
-    $('#isv').onclick = async () => {
-      $('#isv').disabled = true; const id = 'I-' + Date.now().toString(36).slice(-4) + crypto.randomUUID().slice(0, 3); let queued = false, qid = null;
-      try { const r = await db.from('responses').upsert({survey_id:s.id, sheet_id:id, answers:ans, image_path:null}, {onConflict:'sheet_id'}); if (r.error) throw r.error }
-      catch (e) { if (!isOfflineError(e)) { $('#isv').disabled = false; return alert(e.message) } qid = await Queue.add({surveyId:s.id, sheetId:id, answers:ans, path:null, blob:null, at:Date.now()}); queued = true; queueNote() }
-      beep(660, 880, 1100); buzz(60); lastSave = {surveyId:s.id, sheetId:id, p:0, prev:null, queueId:queued ? qid : null}; onSaved(id, 0, queued);
-      host.innerHTML = `<section>${queued ? icon('offline') + ' Saved on this phone. It uploads when you are online. ' : ''}Interview saved.<div class="row"><button id="inx">Start the next interview</button><button class="ghost sm" data-undo>${icon('undo', 16)} Undo</button></div></section>`;
-      $('#inx').onclick = interview;
-    };
-  };
-  const draw = () => {
-    if (i >= qs.length) return finish();
-    const q = qs[i], multi = q.type === 'multi', text = q.type === 'text';
-    host.innerHTML = `<section><div class="row" style="justify-content:space-between"><small class="muted">Question ${i + 1} of ${qs.length}</small><button class="ghost sm" id="ix">Stop</button></div><div class="goal"><i style="width:${i / qs.length * 100}%"></i></div><h3>${esc(q.text)}</h3>${multi ? '<p class="muted"><small>Tap all that apply, then Next.</small></p>' : ''}
-      ${text ? `<textarea id="it" rows="3" placeholder="Type the answer">${esc(ans[i])}</textarea>` : q.choices.map((c, j) => `<button class="choice-big ${ans[i].includes(j) ? '' : 'ghost'}" data-c="${j}">${esc(c)}</button>`).join('')}
-      <div class="row" style="margin-top:10px"><button class="ghost" id="ib" ${i ? '' : 'disabled'}>Back</button><button id="in">${i === qs.length - 1 ? 'Finish' : 'Next'}</button></div></section>`;
-    if (first) { host.scrollIntoView({behavior:'smooth'}); first = false }
-    $('#ix').onclick = () => { if (confirm('Stop this interview? Nothing will be saved.')) host.innerHTML = '' };
-    $('#ib').onclick = () => { if (text) ans[i] = $('#it').value.trim(); step(-1) };
-    $('#in').onclick = () => { if (text) ans[i] = $('#it').value.trim(); step(1) };
-    host.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
-      const j = +b.dataset.c;
-      if (multi) { ans[i] = ans[i].includes(j) ? ans[i].filter(x => x !== j) : [...ans[i], j].sort((a, b) => a - b); return draw() }
-      ans[i] = [j]; buzz(20); setTimeout(() => step(1), 180);
-    });
-  };
-  draw();
+  } catch { alert('Could not read the written answers. Please type them.') }
 }
