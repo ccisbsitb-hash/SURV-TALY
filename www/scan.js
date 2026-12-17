@@ -5,14 +5,25 @@ const lookupSheet = async id => {                                  // quiet when
   return r.error ? undefined : r.data;
 };
 const isDuplicate = (old, s, base, n) => !!old && (old.survey_id !== s.id || old.answers.slice(base, base+n).some(a => a != null));
-let session = [], done = new Set(), pending = null, stream = null, timer = null, readError = '';
+const HOLD = {fast:0, normal:1, careful:2};
+let lastSaved = null, wakeLock = null, session = [], done = new Set(), pending = null, stream = null, timer = null, readError = '', practice = false;
 const chip = (t, cls = '') => { const e = $('#state'); if (e) { e.textContent = t; e.className = 'chip ' + cls; e.hidden = false } };
 
-function record(id, p, status, cls) {
-  session.unshift({id, p, status, cls});
+function record(id, p, status, cls) { session.unshift({id, p, status, cls}); renderLog() }
+function renderLog() {
   const el = $('#log'); if (!el) return;
+  setTimeout(() => { const b = $('#undo'); if (b) b.onclick = undoLast });
   const n = c => session.filter(x => x.cls === c).length;
-  el.innerHTML = `<div class="tally"><span>${n('good')} saved</span><span class="d">${n('dup')} problem(s)</span></div>` + session.slice(0, 40).map(x => `<div class="log"><span class="${x.cls}">${x.status}</span> · sheet ${esc(x.id)}, page ${x.p+1}</div>`).join('');
+  const goal = +pref('goal') || 0;
+  el.innerHTML = (goal ? `<div class="pubbar" style="position:static"><i style="width:${Math.min(100, n('good') / goal * 100)}%"></i></div><small class="muted">${n('good')} of ${goal} sheets${n('good') >= goal ? ' - goal reached!' : ''}</small>` : '') + `<div class="tally"><span>${n('good')} saved</span><span class="d">${n('dup')} problem(s)</span></div>` + (lastSaved && role === 'admin' && session[0]?.cls === 'good' ? `<p><button class="ghost" id="undo">Undo last saved sheet (${esc(lastSaved.sheetId)}, page ${lastSaved.p + 1})</button></p>` : '') + session.slice(0, 40).map(x => `<div class="log"><span class="${x.cls}">${x.status}</span> · sheet ${esc(x.id)}, page ${x.p+1}</div>`).join('');
+}
+async function undoLast() {
+  const u = lastSaved; if (!u || !confirm(`Undo sheet ${u.sheetId}, page ${u.p + 1}? Its saved answers will be put back the way they were before this scan.`)) return;
+  const res = u.prev ? await db.from('responses').update({answers:u.prev}).eq('sheet_id', u.sheetId) : await db.from('responses').delete().eq('sheet_id', u.sheetId);
+  if (res.error) return alert(res.error.message);
+  audit('Undid a scan', `Sheet ${u.sheetId}, page ${u.p + 1}`); done.delete(`${u.sheetId}|${u.p}`); lastSaved = null;
+  record(u.sheetId, u.p, 'Undone', 'dup');
+  toast('Undone. You can scan that sheet again.');
 }
 function reportDuplicate(id, p, old) {
   beep(220,180,220); record(id, p, 'Duplicate ID, not saved', 'dup');
@@ -20,6 +31,8 @@ function reportDuplicate(id, p, old) {
 }
 function onSaved(id, p, msg = 'Saved') { done.add(`${id}|${p}`); record(id, p, msg, 'good'); const v = $('#viewer'); if (v) { v.classList.add('ok'); setTimeout(() => v.classList.remove('ok'), 900) } }
 function stopCamera() {
+  const ct = $('#camtools'); if (ct) ct.hidden = true;
+  try { wakeLock?.release() } catch {} wakeLock = null;
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   const v = $('#cam'); if (v) { v.hidden = true; v.srcObject = null }
   const i = $('#idle'); if (i) i.hidden = false;
@@ -33,20 +46,25 @@ addEventListener('pagehide', stopCamera);
 async function scan() {
   stopCamera(); clearInterval(timer);
   await load();
-  session = []; done = new Set(); pending = null;
-  const queue = []; let busy = false, lastKey = '', lastPts = null, still = 0, holdOff = 0;
+  session = []; done = new Set(); pending = null; practice = false;
+  const queue = []; let busy = false, lastKey = '', lastPts = null, still = 0, holdOff = 0, fails = 0;
   main.innerHTML = `<h2>Scan sheets</h2>
   <section><ol class="steps"><li><b>1</b>Pick the survey</li><li><b>2</b>Show the sheet</li><li><b>3</b>Check &amp; save</li></ol>
     <label>Survey <select id="s">${options(surveys.filter(s => !s.archived), pref('survey'))}</select></label>
-    <details><summary>Page number</summary><p class="muted"><small>Used only when the QR code cannot be read.</small></p><input id="pg" type="number" min="1" value="1"></details></section>
+    <details><summary>Page number</summary><p class="muted"><small>Used only when the QR code cannot be read.</small></p><input id="pg" type="number" min="1" value="1"></details>
+    <label>Goal for this session (sheets, 0 = none) <input type="number" id="goal" min="0" max="5000" value="${+pref('goal') || 0}"></label>
+    <label class="switch"><input type="checkbox" id="prac">Practice mode: read sheets and show results, but save nothing</label></section>
   <section><div class="viewer" id="viewer"><video id="cam" playsinline muted hidden></video><canvas class="ov" id="ov"></canvas>
       <div class="idle" id="idle"><div>${ico('Scan')}Camera is off<br><small>Start it to scan many sheets, one after another.</small></div></div><div class="chip" id="state" hidden></div></div>
     <div class="actions"><button id="live">${ico('Scan')}Start camera</button>
       <label class="btn ghost">${ico('Scan')}Take photo<input id="shot" type="file" accept="image/*" capture="environment"></label>
       <label class="btn ghost">${ico('Image')}Choose photos<input id="photos" type="file" accept="image/*" multiple></label>
       <button id="hand" class="ghost">${ico('Keyboard')}Type by hand</button></div>
+    <div class="actions" id="camtools" hidden><button id="torch" class="ghost" hidden>Flashlight</button><label id="zoomw" hidden>Zoom <input type="range" id="zoom" aria-label="Zoom"></label></div>
     <p class="muted"><small>Keep all four black squares in view. Clean sheets save by themselves; unclear ones wait for you to check.</small></p><div id="log"></div></section><div id="v"></div>`;
   const sound = () => { audio ||= new AudioContext(); audio.resume() };
+  $('#goal').onchange = e => { setPref('goal', Math.max(0, Math.min(5000, +e.target.value || 0))); renderLog() };
+  $('#prac').onchange = e => { practice = e.target.checked; toast(practice ? 'Practice mode ON: nothing will be saved' : 'Practice mode OFF') };
   $('#hand').onclick = () => { const s = surveys.find(x => x.id === $('#s').value); if (s) openEditor(s, null, $('#v'), () => toast('Saved. Ready for the next sheet.')) };
   $('#shot').onclick = $('#photos').onclick = sound;
   $('#shot').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) read(f) };
@@ -58,8 +76,15 @@ async function scan() {
     try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:pref('camera'), width:{ideal:1920}, height:{ideal:1080}}}) }
     catch { return alert('Cannot open the camera. Allow camera access, or choose photos instead.') }
     video.srcObject = stream; await video.play();
+    if (pref('wake')) try { wakeLock = await navigator.wakeLock?.request('screen') } catch {}
     const r = video.videoWidth / video.videoHeight, vw = $('#viewer');
     vw.style.aspectRatio = r; vw.style.maxWidth = `min(100%, ${62 * r}vh)`;
+    try {
+      const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities?.() || {};
+      $('#torch').hidden = !cap.torch; $('#zoomw').hidden = !cap.zoom; $('#camtools').hidden = !(cap.torch || cap.zoom);
+      if (cap.zoom) { const z = $('#zoom'); z.min = cap.zoom.min; z.max = cap.zoom.max; z.step = cap.zoom.step || .1; z.value = tr.getSettings().zoom || cap.zoom.min; z.oninput = () => tr.applyConstraints({advanced:[{zoom:+z.value}]}).catch(() => {}) }
+      let on = false; $('#torch').onclick = () => { on = !on; tr.applyConstraints({advanced:[{torch:on}]}).catch(() => { on = !on }); $('#torch').classList.toggle('on', on) };
+    } catch {}
     video.hidden = false; $('#idle').hidden = true; chip('Looking for a sheet…');
     $('#live').innerHTML = ico('Scan') + 'Stop camera'; still = 0; lastPts = null;
   };
@@ -93,11 +118,14 @@ async function scan() {
         const [, id, p] = code.data.split('|'), key = `${id}|${+p}`;
         if (done.has(key)) { paint(q, w, h, '#22c55e'); return chip('Already handled. Show the next sheet.', 'good') }
         still = key === lastKey && move < .006 ? still + 1 : 0; lastKey = key;
-        if (still < 1) { paint(q, w, h, '#f59e0b'); return chip('Hold still…') }
+        if (still < HOLD[pref('hold')]) { paint(q, w, h, '#f59e0b'); return chip('Hold still…') }
         if (Date.now() < holdOff) { paint(q, w, h, '#ef4444'); return chip(readError || 'Could not read. Adjust the sheet.', 'bad') }
         paint(q, w, h, '#22c55e'); chip('Reading…', 'good');
         const r = await read(cv, true);
-        if (r === 'fail') { holdOff = Date.now() + 2500; chip(readError, 'bad') }
+        if (r === 'fail') {
+          holdOff = Date.now() + 2500; chip(readError, 'bad'); fails++;
+          if (+pref('pause') && fails >= +pref('pause')) { fails = 0; stopCamera(); alert(`The camera paused after ${pref('pause')} unreadable tries in a row. Check the light, flatten the sheet, then press Start camera again.`) }
+        } else if (r) fails = 0;
         if (r === 'dup') { done.add(key); chip('Duplicate ID, not saved', 'bad') }
         if (r === 'saved') chip('Saved ✓ Show the next sheet', 'good');
         if (r === 'review') { pending = key; $('#v').scrollIntoView({behavior:'smooth'}) }
@@ -106,6 +134,7 @@ async function scan() {
     finally { busy = false }
   };
   timer = setInterval(tick, 600);
+  if (pref('autocam')) setTimeout(() => $('#live')?.click(), 300);
 }
 
 /* ----- Reading one photo ----- */
@@ -141,14 +170,16 @@ async function read(file, auto) {
   const p = code ? +(pg || 0) : $('#pg').value - 1, base = p * 10, part = s.questions.slice(base, base + 10);
   if (!part.length) return fail('Wrong page number.');
   const at = ScanLib.sampler(g, w, h, found.H), res = ScanLib.analyzePage(at, part);
+  { const picks = []; part.forEach((q, i) => { picks[base + i] = res.rows[i]?.picks || [] });
+    part.forEach((q, i) => { const r = res.rows[i]; if (q.showIf && r && !r.picks.length && !askedQ(s.questions, base + i, picks)) { r.issue = ''; r.conf = 'High'; r.skipped = true } }) }
   if (res.scale < .5 && res.quality < .6) return fail('The sheet is too small in the photo. Move closer so it fills the screen.');
   if (res.quality < .6) return fail('The photo is blurry or the sheet is bent, so the circles do not line up. Retake it flat and sharp.');
-  if (sheetId && (await Outbox.all().catch(() => [])).some(x => x.sheetId === sheetId && x.page === p)) {
+  if (sheetId && !practice && (await Outbox.all().catch(() => [])).some(x => x.sheetId === sheetId && x.page === p)) {
     reportDuplicate(sheetId, p, {created_at:new Date().toISOString()});
     if (!auto) alert('This page was already scanned on this phone and is waiting to upload.');
     return 'dup';
   }
-  if (sheetId) {
+  if (sheetId && !practice) {
     const old = await lookupSheet(sheetId);
     if (isDuplicate(old, s, base, part.length)) {
       reportDuplicate(sheetId, p, old);
@@ -156,16 +187,17 @@ async function read(file, auto) {
     }
   }
   $('#s').value = s.id; beep(880, 1320);
+  const qm = res.quality >= .95 && res.scale >= .7 ? ['good', 'Good', ''] : res.quality >= .8 && res.scale >= .5 ? ['fair', 'Fair', res.scale < .7 ? 'Move closer so the sheet fills the screen.' : 'Hold the phone flat above the sheet and avoid shadows.'] : ['poor', 'Poor', 'Lay the sheet flat, move closer, and use even light.'];
   const rows = part.map((q,i) => {
     if (q.type === 'text') return `<section class="q flag"><div class="qhead"><span class="qn">${base+i+1}</span><div class="qt">${esc(q.text)}</div><span class="badge warn">Written answer</span></div><img data-crop="${i}" alt="Written answer from the sheet"><textarea data-q="${i}" placeholder="Check or type the written answer"></textarea></section>`;
     const r = res.rows[i], bad = r.issue === 'More than one mark' || r.issue === 'Unanswered';
-    return `<section class="q ${r.issue ? 'flag' : ''}"><div class="qhead"><span class="qn">${base+i+1}</span><div class="qt">${esc(q.text)}</div><span class="badge ${r.issue ? (bad ? 'bad' : 'warn') : ''}">${r.issue || (r.conf === 'High' ? 'Clear' : 'OK')}</span></div>
+    return `<section class="q ${r.issue ? 'flag' : ''}"><div class="qhead"><span class="qn">${base+i+1}</span><div class="qt">${esc(q.text)}</div><span class="badge ${r.issue ? (bad ? 'bad' : 'warn') : ''}">${r.issue || (r.skipped ? 'Skipped' : r.conf === 'High' ? 'Clear' : 'OK')}</span></div>
       <img src="${rowImage(at, i).toDataURL('image/jpeg', .8)}" alt="Answer row from the sheet">
       <div class="chips">${q.choices.map((c,j) => `<label class="chip-c"><input type="checkbox" data-q="${i}" value="${j}" ${r.picks.includes(j) ? 'checked' : ''}><span>${esc(c)} <small>${Math.round(r.fills[j] * 100)}%</small></span></label>`).join('')}</div></section>`;
   }).join('');
   $('#v').innerHTML = `<section><div class="qhead"><h2 style="margin:0;flex:1">Check answers</h2></div><div class="vgrid"><div><img class="rect" src="${straightSheet(at, part, res)}" alt="Straightened sheet">
     <div class="legend"><span><i style="background:#16a34a"></i>read</span><span><i style="background:#e08a00"></i>please check</span></div></div>
-    <div><p id="sum" class="summary"></p><label>Sheet ID <input id="sid" value="${esc(sheetId)}"></label><div class="row"><button id="only" class="ghost">Show flagged only</button><button id="again" class="ghost">Rescan</button></div></div></div></section>${rows}
+    <div>${practice ? '<p class="summary">Practice mode: nothing will be saved.</p>' : ''}<p id="sum" class="summary"></p><p class="qmeter ${qm[0]}">Photo quality: <b>${qm[1]}</b>${qm[2] ? ' · ' + qm[2] : ''}</p><label>Sheet ID <input id="sid" value="${esc(sheetId)}"></label><div class="row"><button id="only" class="ghost">Show flagged only</button><button id="again" class="ghost">Rescan</button></div></div></div></section>${rows}
     <div class="actionbar"><button id="ok">Confirm and save</button></div>`;
   const flagged = res.rows.filter(r => r && r.issue).length, hasText = part.some(q => q.type === 'text');
   const sum = $('#sum'); sum.textContent = flagged ? `${flagged} marked question(s) need checking${hasText ? ', and please check the written answers' : ''}.` : hasText ? 'All marks look clear. Please check the written answers.' : 'All marks look clear. Confirm to save.';
@@ -185,7 +217,7 @@ async function read(file, auto) {
     const queueIt = async () => {                                   // no internet: keep it on this phone and upload later
       if ((await Outbox.all().catch(() => [])).some(x => x.sheetId === id && x.page === p)) { $('#ok').disabled = false; return alert('This page is already waiting to upload from this phone.') }
       try { await Outbox.add({surveyId:s.id, sheetId:id, page:p, base, total:s.questions.length, slice:answers, path, blob}) } catch { $('#ok').disabled = false; return alert('No internet, and this phone could not keep the sheet. Please try again with a connection.') }
-      refreshOutbox(); beep(660, 880, 1100);
+      refreshOutbox(); beep(660, 880, 1100); lastSaved = null;
       $('#v').innerHTML = '<section class="summary">Saved on this phone. It will upload by itself when the internet is back.</section>';
       onSaved(id, p, 'Saved on this phone, uploads when online');
     };
@@ -200,10 +232,15 @@ async function read(file, auto) {
     const up = await db.storage.from('scans').upload(path, blob, {upsert:true});
     const out = up.error ? up : await db.from('responses').upsert({survey_id:s.id, sheet_id:id, answers:all, image_path:path}, {onConflict:'sheet_id'});
     if (out.error) { if (isNet(out.error)) return queueIt(); $('#ok').disabled = false; return alert(out.error.message) }
-    beep(660, 880, 1100);
+    beep(660, 880, 1100); lastSaved = {sheetId:id, p, prev:old ? old.answers : null};
     $('#v').innerHTML = `<section class="summary allgood">${all.includes(null) ? `Page ${p+1} saved. Scan page ${all.indexOf(null) / 10 + 1 | 0} of this sheet.` : 'Complete. Scan the next sheet.'}</section>`;
     onSaved(id, p);
   };
+  if (practice) {                                                  // practice: show the result, save nothing
+    $('#ok').textContent = 'Finish practice (nothing is saved)';
+    $('#ok').onclick = () => { $('#v').innerHTML = '<section class="summary allgood">Practice finished. Nothing was saved.</section>'; scrollTo(0, 0) };
+    return 'review';
+  }
   if (auto && clean() && pref('autosave')) { await $('#ok').onclick(); return 'saved' }
   if (flagged || hasText) helpWithUnclear(part, res, at);       // runs in the background while the person reviews
   return 'review';

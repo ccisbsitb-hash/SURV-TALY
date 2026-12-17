@@ -18,7 +18,7 @@ function shareSurvey(s, card) {
     <label class="switch"><input type="checkbox" data-f="online" ${s.online ? 'checked' : ''} ${ready && base ? '' : 'disabled'}>Accept answers online (anyone with the link)</label>
     <div data-area ${s.online ? '' : 'hidden'}>
       <label>Survey link</label><div class="linkrow"><input readonly value="${esc(link)}" aria-label="Survey link"><button data-do="copy">Copy</button></div>
-      <div class="row"><button data-do="share" class="ghost">Share…</button><a class="btn ghost" data-do="fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}">Facebook</a><a class="btn ghost" data-do="sms" href="sms:?&body=${encodeURIComponent(s.title + ' ' + link)}">Text</a><a class="btn ghost" data-do="mail" href="mailto:?subject=${encodeURIComponent(s.title)}&body=${encodeURIComponent('Please answer our survey: ' + link)}">Email</a><a class="btn ghost" data-do="open" target="_blank" rel="noopener" href="${esc(link)}">Open form</a></div>
+      <div class="row"><button data-do="share" class="ghost">Share…</button><a class="btn ghost" data-do="fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}">Facebook</a><a class="btn ghost" data-do="sms" href="sms:?&body=${encodeURIComponent(s.title + ' ' + link)}">Text</a><a class="btn ghost" data-do="msgr" href="fb-messenger://share/?link=${encodeURIComponent(link)}">Messenger</a><a class="btn ghost" data-do="viber" href="viber://forward?text=${encodeURIComponent(s.title + ' ' + link)}">Viber</a><a class="btn ghost" data-do="wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(s.title + ' ' + link)}">WhatsApp</a><a class="btn ghost" data-do="tg" target="_blank" rel="noopener" href="https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(s.title)}">Telegram</a><a class="btn ghost" data-do="mail" href="mailto:?subject=${encodeURIComponent(s.title)}&body=${encodeURIComponent('Please answer our survey: ' + link)}">Email</a><a class="btn ghost" data-do="open" target="_blank" rel="noopener" href="${esc(link)}">Open form</a></div>
       <div class="qrrow"><img src="${s.online && base ? qrGif(link) : ''}" alt="QR code of the survey link"><div><p class="muted"><small>People can scan this with their phone camera.</small></p><button data-do="png" class="ghost">Download QR</button><button data-do="poster" class="ghost">Print QR poster</button></div></div>
       <p class="muted" data-count></p>
     </div>
@@ -112,12 +112,12 @@ const LANG = {
 let lang = (() => { try { const v = localStorage.getItem('lang'); if (v) return v } catch {} return /^(fil|tl)/i.test(navigator.language || '') ? 'fil' : 'en' })();
 const L = () => LANG[lang];
 const setLang = v => { lang = v; try { localStorage.setItem('lang', v) } catch {} };
-const pubPage = html => { main.innerHTML = `<div class="pub"><div class="pubhead"><img src="logo.png" alt=""><span>${esc(orgName())}</span><button class="ghost langbtn" id="lang">${L().other}</button></div>${html}${orgCfg.public_note ? `<p class="muted pubnote">${esc(orgCfg.public_note)}</p>` : ''}</div>`; document.title = orgName(); };
+const pubPage = html => { main.innerHTML = `<div class="pub"><div class="pubhead"><img src="logo.png" alt=""><span>${esc(orgName())}</span><button class="ghost langbtn" id="lang">${L().other}</button></div>${html}${orgCfg.public_note ? `<p class="muted pubnote">${esc(orgCfg.public_note)}</p>` : ''}</div>`; document.title = orgName(); document.documentElement.lang = lang === 'fil' ? 'fil' : 'en'; };
 const pubMsg = (t, p) => pubPage(`<section class="pubcard center"><h2>${t}</h2><p class="muted">${p}</p></section>`);
 
 /* ----- Public: the page people see when they open a survey link ----- */
 async function publicForm(id) {
-  document.body.classList.add('guest'); await loadOrg().catch(() => {});
+  document.body.classList.add('guest'); document.body.dataset.public = '1'; await loadOrg().catch(() => {});
   const r = await db.from('surveys').select('*').eq('id', id).maybeSingle();
   const s = r.data;
   const gate = () => {                                              // shows a message instead of the form when the survey cannot take answers
@@ -143,17 +143,19 @@ async function publicForm(id) {
       <p id="err" class="summary" hidden></p>
       <div class="actionbar pub-act"><button id="send">${t.submit}</button></div>`);
     if (keep) keep.forEach((a, i) => { if (typeof a === 'string') { const e = $(`[data-a="${i}"]`); if (e) e.value = a } else a.forEach(j => { const e = $(`[data-a="${i}"][value="${j}"]`); if (e) e.checked = true }) });
-    bindLang(); const collect = () => s.questions.map((q, i) => q.type === 'text' ? $(`[data-a="${i}"]`).value.trim() : $$(`[data-a="${i}"]:checked`).map(x => +x.value));
+    bindLang(); const raw = () => s.questions.map((q, i) => q.type === 'text' ? $(`[data-a="${i}"]`).value.trim() : $$(`[data-a="${i}"]:checked`).map(x => +x.value));
+    const shown = a => s.questions.map((q, i) => askedQ(s.questions, i, a));   // skip logic: which questions are asked right now
+    const collect = () => { const a = raw(), v = shown(a); return a.map((x, i) => v[i] ? x : (s.questions[i].type === 'text' ? '' : [])) };
     const empty = (q, a) => q.type === 'text' ? !a : !a.length;
-    const progress = () => { const a = collect(); $('#prog').style.width = a.filter((x, i) => !empty(s.questions[i], x)).length / s.questions.length * 100 + '%' };
+    const progress = () => { const a = raw(), v = shown(a); $$('.q[data-i]').forEach(el => { el.hidden = !v[+el.dataset.i] }); const n = v.filter(Boolean).length || 1; $('#prog').style.width = a.filter((x, i) => v[i] && !empty(s.questions[i], x)).length / n * 100 + '%' };
     progress(); main.oninput = main.onchange = e => { if (e?.target?.id === 'code') codeVal = e.target.value; e?.target?.closest?.('.q')?.classList.remove('flag'); progress() };
-    drawKeep = collect;
+    drawKeep = raw;
     $('#send').onclick = async () => {
       const a = collect(), err = $('#err'); err.hidden = true;
       $$('.q').forEach(el => el.classList.remove('flag'));
       if (s.needs_code && !codeVal.trim()) { err.textContent = t.needCode; err.hidden = false; return $('#code').focus() }
-      const missing = s.questions.map((q, i) => i).filter(i => empty(s.questions[i], a[i]));
-      if (missing.length === s.questions.length || (s.require_all && missing.length)) {
+      const vis = shown(raw()), asked = vis.filter(Boolean).length, missing = s.questions.map((q, i) => i).filter(i => vis[i] && empty(s.questions[i], a[i]));
+      if (missing.length === asked || (s.require_all && missing.length)) {
         missing.forEach(i => $(`.q[data-i="${i}"]`).classList.add('flag'));
         err.textContent = s.require_all ? t.needAll(missing.length) : t.need1; err.hidden = false;
         return $(`.q[data-i="${missing[0]}"]`).scrollIntoView({behavior:'smooth', block:'center'});
@@ -178,10 +180,10 @@ async function publicForm(id) {
 
 /* ----- Public: live results page (counts only) ----- */
 async function publicResults(id) {
-  document.body.classList.add('guest'); await loadOrg().catch(() => {});
+  document.body.classList.add('guest'); document.body.dataset.public = '1'; await loadOrg().catch(() => {});
   const render = d => {
     const t = L(), bars = d.questions.map((q, i) => q.type === 'text' ? `<section class="q"><div class="qhead"><span class="qn">${i + 1}</span><div class="qt">${esc(q.text)}</div></div><p class="muted">${t.written(q.answered)}</p></section>`
-      : `<section class="q"><div class="qhead"><span class="qn">${i + 1}</span><div class="qt">${esc(q.text)}</div></div>${q.choices.map((c, j) => { const p = d.total ? Math.round(q.counts[j] / d.total * 1000) / 10 : 0; return `<div class="rline"><span>${esc(c)}</span><b>${q.counts[j]} · ${p}%</b></div><div class="bar" style="width:${Math.max(p, .5)}%"></div>` }).join('')}</section>`).join('');
+      : `<section class="q"><div class="qhead"><span class="qn">${i + 1}</span><div class="qt">${esc(q.text)}</div></div>${q.choices.map((c, j) => { const bs = q.base ?? d.total, p = bs ? Math.round(q.counts[j] / bs * 1000) / 10 : 0; return `<div class="rline"><span>${esc(c)}</span><b>${q.counts[j]} · ${p}%</b></div><div class="bar" style="width:${Math.max(p, .5)}%"></div>` }).join('')}</section>`).join('');
     pubPage(`<section class="pubcard"><h2>${esc(d.title)}</h2>${d.description ? `<p>${esc(d.description)}</p>` : ''}<p><b>${t.live}</b> · ${t.based(d.total)}</p>
       ${d.target ? `<div class="pubbar" style="position:static"><i style="width:${Math.min(100, d.total / d.target * 100)}%"></i></div><small class="muted">${t.goal(d.total, d.target)}</small>` : ''}<p class="muted"><small>${t.updated}</small></p></section>${bars}`);
     const b = $('#lang'); if (b) b.onclick = () => { setLang(lang === 'en' ? 'fil' : 'en'); render(d) };

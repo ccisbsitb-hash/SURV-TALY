@@ -86,4 +86,4 @@ dashboard = async function () {
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go).click());
 };
 if ('serviceWorker' in navigator && /^https?:/.test(location.protocol) && !window.Capacitor?.isNativePlatform()) navigator.serviceWorker.register('sw.js').catch(() => {});
-start().then(() => { if (typeof me !== 'undefined' && me) { refreshOutbox(); flushOutbox() } });
+// The app is started at the end of ux.js, after every module has loaded.
