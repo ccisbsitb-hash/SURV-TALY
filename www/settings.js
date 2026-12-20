@@ -77,7 +77,7 @@ async function settings() {
     <p class="muted"><small>The offline copy lets the app open with no signal. It is filled again next time you are online. Sheets waiting to upload are not deleted.</small></p>
   </section>
   <section><h3>Keyboard shortcuts</h3><p class="muted">On a computer: press <b>g</b> then <b>d</b> (Dashboard), <b>s</b> (Scan), <b>v</b> (Verify), <b>r</b> (Results), <b>u</b> (Surveys) or <b>t</b> (Settings). Press <b>/</b> to search and <b>?</b> for help.</p></section>
-  <section><h3>About</h3><p class="muted">Signed in as ${esc(me.email)} (${esc(role)}).<br>Survey Tally System, version 17.</p></section>`;
+  <section><h3>About</h3><p class="muted">Signed in as ${esc(me.email)} (${esc(role)}).<br>Survey Tally System, version 20.</p></section>`;
   main.onclick = e => {
     const b = e.target.closest('[data-pref]'); if (!b) return;
     const v = b.dataset.v; setPref(b.dataset.pref, ['sound', 'autosave', 'autocam', 'vibrate', 'wake', 'motion', 'contrast'].includes(b.dataset.pref) ? v === 'true' : v);

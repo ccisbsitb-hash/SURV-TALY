@@ -1,6 +1,6 @@
 /* ---------- v17: new look, command palette, new dashboard, visual question builder, insights, presentation mode ----------
    Loaded LAST (it also starts the app). Every feature here works with the existing database: no SQL update needed. */
-const APP_VERSION = 17;
+let APP_VERSION = 18;                                     // raised by later modules
 PREF_DEFAULTS.qmode = 'vis';                                    // question editor: visual or text
 
 /* ----- small helpers ----- */
@@ -16,6 +16,9 @@ const UI = {
   globe:'<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>',
   bolt:'<path d="M13 2L3 14h9l-1 8 10-12h-9z"/>', play:'<path d="M5 3l14 9-14 9z"/>', spark:'<path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>',
   left:'<path d="M15 18l-6-6 6-6"/>', right:'<path d="M9 18l6-6-6-6"/>', expand:'<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  undo:'<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>', redo:'<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 15-6.7L21 13"/>',
+  book:'<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>', pause:'<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>', print:'<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  star:'<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>', megaphone:'<path d="M3 11v2a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1zM16 8a5 5 0 0 1 0 8"/>', list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   key:ICON.Keyboard, gift:'<path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>'
 };
 const svgI = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI[n] || ICON[n] || ''}</svg>`;
@@ -107,7 +110,7 @@ async function openResults(surveyId, find) {
 /* ---------- Dashboard ---------- */
 dashboard = async function () {
   await load();
-  const all = await allResponses(), now = new Date(), today = day(now);
+  const all = await allResponses(), now = new Date(), today = day(now); window.dashAll = all;
   const live = surveys.filter(x => !x.archived), countOf = id => all.filter(r => r.survey_id === id).length;
   const byDay = {}; all.forEach(r => { const d = day(r.created_at); byDay[d] = (byDay[d] || 0) + 1 });
   const d30 = lastDays(30), last7 = d30.slice(23).reduce((a, d) => a + (byDay[d] || 0), 0), prev7 = d30.slice(16, 23).reduce((a, d) => a + (byDay[d] || 0), 0);
@@ -231,13 +234,23 @@ function questionBuilder() {
   const ta = $('#q'), sec = ta.closest('section');
   const help = [...sec.querySelectorAll('p')].find(p => !p.className && !p.id && (p.compareDocumentPosition(ta) & Node.DOCUMENT_POSITION_FOLLOWING));
   const host = document.createElement('div'); host.className = 'qb';
-  host.innerHTML = `<div class="qb-bar"><b>Questions</b><div class="tabs mini" role="group" aria-label="Editor"><button data-qm="vis">Visual editor</button><button data-qm="txt">Type as text</button></div></div>
-    <div id="qbl"></div><div class="qb-add" id="qbadd"><span class="muted"><small>Add a question:</small></span>${TYPES.map(t => `<button class="ghost" data-add="${t}">${svgI('plus')}${TLABEL[t]}</button>`).join('')}</div><p id="qbmsg" class="qb-msg" role="status"></p>`;
+  host.innerHTML = `<div class="qb-bar"><b>Questions</b><div class="qb-right"><span class="qb-hist"><button class="ghost icon" id="qbundo" title="Undo (Ctrl+Z)" aria-label="Undo">${svgI('undo')}</button><button class="ghost icon" id="qbredo" title="Redo (Ctrl+Y)" aria-label="Redo">${svgI('redo')}</button></span><div class="tabs mini" role="group" aria-label="Editor"><button data-qm="vis">Visual editor</button><button data-qm="txt">Type as text</button></div></div></div>
+    <div id="qbl"></div><div class="qb-add" id="qbadd"><span class="muted"><small>Add a question:</small></span>${TYPES.map(t => `<button class="ghost" data-add="${t}">${svgI('plus')}${TLABEL[t]}</button>`).join('')}<button class="ghost" id="qblib">${svgI('book')}From my library</button></div><p id="qbmsg" class="qb-msg" role="status"></p>`;
   ta.before(host);
   const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
   let Q = looseParse(ta.value), quiet = false, mode = pref('qmode');
-  Object.defineProperty(ta, 'value', {configurable:true, get() { return desc.get.call(this) }, set(v) { desc.set.call(this, v); if (!quiet) { Q = looseParse(v); render() } }});
-  const push = () => { quiet = true; ta.value = builderText(Q); quiet = false; check() };
+  Object.defineProperty(ta, 'value', {configurable:true, get() { return desc.get.call(this) }, set(v) { desc.set.call(this, v); if (!quiet) { Q = looseParse(v); render(); record() } }});
+  let hist = [ta.value], hi = 0, lastT = 0;                                    // undo / redo history of the whole question list
+  const updHist = () => { const u = $('#qbundo'), r = $('#qbredo'); if (u) u.disabled = hi <= 0; if (r) r.disabled = hi >= hist.length - 1 };
+  const record = typing => {
+    const v = desc.get.call(ta); if (v === hist[hi]) return;
+    const now = Date.now();
+    if (typing && lastT && now - lastT < 1200 && hi === hist.length - 1) hist[hi] = v;
+    else { hist = hist.slice(0, hi + 1); hist.push(v); if (hist.length > 100) hist.shift(); hi = hist.length - 1 }
+    lastT = typing ? now : 0; updHist();
+  };
+  const travel = d => { const j = hi + d; if (j < 0 || j >= hist.length) return; hi = j; lastT = 0; quiet = true; ta.value = hist[hi]; quiet = false; Q = looseParse(hist[hi]); render(); updHist(); toast(d < 0 ? 'Undone' : 'Redone', 'info') };
+  const push = typing => { quiet = true; ta.value = builderText(Q); quiet = false; check(); record(typing === true) };
   const check = () => {
     const p = parseQuestions(ta.value), m = $('#qbmsg'), bad = p.error && Q.length;
     m.className = 'qb-msg ' + (bad ? 'bad' : Q.length ? 'good' : '');
@@ -251,7 +264,7 @@ function questionBuilder() {
     const custom = q.type === 'single' || q.type === 'multi', parents = Q.slice(Math.floor(i / 10) * 10, i).filter(p => p.type !== 'text');
     return `${i && i % 10 === 0 ? `<div class="qb-page"><span>Printed page ${i / 10 + 1} starts here</span></div>` : ''}<div class="qb-q" data-i="${i}">
       <div class="qb-head"><span class="qn">${i + 1}</span><select data-f="type" aria-label="Question type">${TYPES.map(t => `<option value="${t}" ${t === q.type ? 'selected' : ''}>${TLABEL[t]}</option>`).join('')}</select>
-        <div class="qb-tools"><button class="ghost icon" data-a="up" title="Move up" aria-label="Move up" ${i ? '' : 'disabled'}>${svgI('up')}</button><button class="ghost icon" data-a="down" title="Move down" aria-label="Move down" ${i < Q.length - 1 ? '' : 'disabled'}>${svgI('down')}</button><button class="ghost icon" data-a="dup" title="Duplicate" aria-label="Duplicate">${svgI('copy')}</button><button class="ghost icon danger-i" data-a="del" title="Delete" aria-label="Delete question">${svgI('trash')}</button></div></div>
+        <div class="qb-tools"><button class="ghost icon" data-a="up" title="Move up" aria-label="Move up" ${i ? '' : 'disabled'}>${svgI('up')}</button><button class="ghost icon" data-a="down" title="Move down" aria-label="Move down" ${i < Q.length - 1 ? '' : 'disabled'}>${svgI('down')}</button><button class="ghost icon" data-a="lib" title="Save to my question library" aria-label="Save to my question library">${svgI('book')}</button><button class="ghost icon" data-a="dup" title="Duplicate" aria-label="Duplicate">${svgI('copy')}</button><button class="ghost icon danger-i" data-a="del" title="Delete" aria-label="Delete question">${svgI('trash')}</button></div></div>
       <input data-f="text" value="${esc(q.text)}" placeholder="Type the question" maxlength="200" aria-label="Question ${i + 1}">
       ${custom ? `<div class="qb-ch">${q.choices.map((c, j) => `<div class="qb-c"><span class="mark ${q.type === 'multi' ? 'sq' : ''}"></span><input data-f="ch" data-j="${j}" value="${esc(c)}" placeholder="Choice ${j + 1}" maxlength="60" aria-label="Choice ${j + 1}"><button class="ghost icon" data-a="rmc" data-j="${j}" title="Remove choice" aria-label="Remove choice">${svgI('x')}</button></div>`).join('')}${q.choices.length < 6 ? `<button class="ghost small" data-a="addc">${svgI('plus')}Add choice</button>` : '<small class="muted">Up to 6 choices fit on the printed sheet.</small>'}</div>`
         : q.type === 'text' ? '<div class="qb-line">A line for a written answer</div>' : `<div class="qb-preset">${q.choices.map(c => `<span>${esc(c)}</span>`).join('')}</div>`}
@@ -282,7 +295,7 @@ function questionBuilder() {
     const [q] = qOf(e), f = e.target.dataset.f; if (!q || !f) return;
     if (f === 'text') q.text = e.target.value;
     if (f === 'ch') q.choices[+e.target.dataset.j] = e.target.value;
-    if (f === 'text' || f === 'ch') push();
+    if (f === 'text' || f === 'ch') push(true);
   });
   $('#qbl').addEventListener('change', e => {
     const [q] = qOf(e), f = e.target.dataset.f; if (!q || !f || f === 'text' || f === 'ch') return;
@@ -300,6 +313,7 @@ function questionBuilder() {
     const b = e.target.closest('[data-a]'); if (!b) return; e.preventDefault();
     const [q, i] = qOf(e), a = b.dataset.a;
     if (a === 'up' || a === 'down') { const j = a === 'up' ? i - 1 : i + 1; [Q[i], Q[j]] = [Q[j], Q[i]]; fixConds() }
+    if (a === 'lib') { if (!q.text.trim()) return toast('Type the question first', 'info'); const line = builderText([{...q, cond:undefined}]), L = qLib(); if (L.includes(line)) return toast('Already in your library', 'info'); setQLib([line, ...L].slice(0, 200)); return toast('Saved to your question library') }
     if (a === 'dup') { const c = {...q, choices:[...q.choices]}; Q.splice(i + 1, 0, c); fixConds() }
     if (a === 'del') { if ((q.text.trim() || q.choices.some(Boolean)) && !confirm(`Delete question ${i + 1}?`)) return; Q.splice(i, 1); Q.forEach(x => { if (x.cond?.p === q) delete x.cond }); fixConds() }
     if (a === 'addc') q.choices.push('');
@@ -308,7 +322,30 @@ function questionBuilder() {
     if (a === 'addc') $(`.qb-q[data-i="${i}"] [data-j="${q.choices.length - 1}"][data-f="ch"]`)?.focus();
     if (a === 'up' || a === 'down') $(`.qb-q[data-i="${a === 'up' ? i - 1 : i + 1}"] [data-a="${a}"]:not(:disabled)`)?.focus();
   });
-  setMode(mode === 'txt' ? 'txt' : 'vis');
+  $('#qbundo').onclick = e => { e.preventDefault(); travel(-1) }; $('#qbredo').onclick = e => { e.preventDefault(); travel(1) };
+  host.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    const k = e.key.toLowerCase(); if (k === 'z' && !e.shiftKey) { e.preventDefault(); travel(-1) } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); travel(1) }
+  });
+  $('#qblib').onclick = e => { e.preventDefault(); libraryPicker(lines => { lines.forEach(l => { const q = looseParse(l)[0]; if (q) Q.push(q) }); push(); render(); toast(`${lines.length} question(s) added`) }) };
+  setMode(mode === 'txt' ? 'txt' : 'vis'); updHist();
+}
+/* Personal question library: questions you reuse, kept on this device */
+const qLib = () => { try { return JSON.parse(localStorage.getItem('qlib')) || [] } catch { return [] } };
+const setQLib = v => { try { localStorage.setItem('qlib', JSON.stringify(v)) } catch {} };
+function libraryPicker(add) {
+  const m = modal('My question library', `<p class="muted"><small>Questions you saved with the bookmark button. They stay on this device. Tick the ones to add.</small></p><label class="searchbox">${svgI('search')}<input id="lq" placeholder="Search the library" autofocus aria-label="Search the library"></label><div id="ll" class="liblist"></div><div class="row"><button id="ladd" disabled>Add selected</button><button class="ghost" data-x>Cancel</button></div>`);
+  const draw = () => {
+    const f = $('#lq').value.trim().toLowerCase(), L = qLib();
+    $('#ll').innerHTML = L.map((l, k) => [l, k]).filter(([l]) => l.toLowerCase().includes(f)).map(([l, k]) => { const q = looseParse(l)[0]; return `<div class="libitem"><label><input type="checkbox" value="${k}"><span><b>${esc(q.text)}</b><small class="muted">${TLABEL[q.type]}${q.choices.length && (q.type === 'single' || q.type === 'multi') ? ': ' + esc(q.choices.join(', ')) : ''}</small></span></label><button class="ghost icon" data-rm="${k}" title="Remove from library" aria-label="Remove from library">${svgI('trash')}</button></div>` }).join('')
+      || `<div class="empty">${svgI('book')}<p>${L.length ? 'Nothing matches.' : 'Your library is empty. In the visual editor, press the bookmark button on a question to save it here.'}</p></div>`;
+    $('#ladd').disabled = !$$('#ll input:checked').length;
+  };
+  $('#lq').oninput = draw;
+  $('#ll').onchange = () => $('#ladd').disabled = !$$('#ll input:checked').length;
+  $('#ll').onclick = e => { const b = e.target.closest('[data-rm]'); if (!b) return; const L = qLib(); L.splice(+b.dataset.rm, 1); setQLib(L); draw() };
+  $('#ladd').onclick = () => { const L = qLib(), picked = $$('#ll input:checked').map(x => L[+x.value]); m.close(); add(picked) };
+  draw();
 }
 
 /* ---------- Results: Insights tab and Presentation mode ---------- */
@@ -322,16 +359,17 @@ const baseResults17 = results;
 results = async function () {
   await baseResults17();
   const tabs = $('.tabs'); if (!tabs) return;
-  tabs.insertAdjacentHTML('beforeend', `<button data-ins>${svgI('spark')}Insights</button>`);
+  tabs.insertAdjacentHTML('beforeend', `<button data-ins data-xtab="ins">${svgI('spark')}Insights</button>`);
   tabs.insertAdjacentHTML('afterend', `<button class="ghost present-btn" id="present">${svgI('play')}Present</button>`);
-  let on = false;
+  // Only ONE extra tab (Insights, Periods, ...) is active at a time: window.resTab holds which.
+  window.resTab = null;
   const render = async () => {
-    const v = await currentView(); if (!on) return;
+    const v = await currentView(); if (window.resTab !== 'ins') return;
     $$('.tabs button').forEach(b => b.classList.toggle('on', b.hasAttribute('data-ins')));
     $('#r').innerHTML = `<div data-insights>${v ? insights(v) : '<section>No surveys yet.</section>'}</div>`;
   };
-  tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; on = b.hasAttribute('data-ins'); if (on) render() }, true);
-  new MutationObserver(() => { if (on && !$('#r [data-insights]')) render() }).observe($('#r'), {childList:true});
+  tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; window.resTab = b.dataset.xtab || null; if (window.resTab === 'ins') render() }, true);
+  new MutationObserver(() => { if (window.resTab === 'ins' && !$('#r [data-insights]')) render() }).observe($('#r'), {childList:true});
   $('#present').onclick = async () => { const v = await currentView(); if (v) present(v); else toast('No surveys yet', 'info') };
 };
 
@@ -359,7 +397,7 @@ function insights({sv, rows}) {
   const online = rows.filter(r => r.source === 'online').length, done = rows.filter(r => !r.answers.includes(null)).length;
   const t = tally(sv, rows), scales = t.filter(x => ['rating', 'likert'].includes(x.q.type) && x.votes), texts = t.filter(x => x.q.type === 'text' && x.texts.length);
   const h12 = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
-  return `<div class="kpis four">
+  return `<div class="ins-bar"><button class="ghost" data-insprint>${svgI('print')}Print insights</button></div><div class="kpis four">
       <section class="kpi"><div class="kpi-i">${svgI('chart')}</div><div><small>Respondents</small><b>${rows.length}</b><span class="delta flat">${(rows.length / active).toFixed(1)} per active day</span></div></section>
       <section class="kpi"><div class="kpi-i">${svgI('clock')}</div><div><small>Collected over</small><b>${span} day(s)</b><span class="delta flat">${day(first)} to ${day(lastD)}</span></div></section>
       <section class="kpi"><div class="kpi-i">${svgI('bolt')}</div><div><small>Busiest time</small><b>${DAYNAME[busyD]}</b><span class="delta flat">around ${h12(busyH)}</span></div></section>
@@ -386,14 +424,15 @@ function present({sv, rows, t, note}) {
     return head + `<div class="p-bars">${x.lines.map(l => `<div class="p-row ${x.votes && l.Votes === top ? 'lead' : ''}"><span class="p-l">${esc(l.Answer)}</span><span class="p-track"><i style="width:${l.Percentage}%"></i></span><span class="p-v"><b>${l.Percentage}%</b><small>${l.Votes}</small></span></div>`).join('')}</div>${x.avg ? `<p class="p-avg">Average: <b>${x.avg}</b> out of 5</p>` : ''}`;
   };
   const draw = () => {
-    box.innerHTML = `<div class="p-top"><span>${esc(sv.title)}</span><span>${k + 1} / ${slides.length}</span><button class="ghost icon" data-p="full" aria-label="Full screen" title="Full screen">${svgI('expand')}</button><button class="ghost icon" data-p="x" aria-label="Close" title="Close (Esc)">${svgI('x')}</button></div>
+    box.innerHTML = `<div class="p-top"><span>${esc(sv.title)}</span><span>${k + 1} / ${slides.length}</span><button class="ghost ${auto ? 'on' : ''}" data-p="auto" title="Play the slides by themselves, again and again (for a TV)">${svgI(auto ? 'pause' : 'play')}${auto ? 'Stop auto-play' : 'Auto-play'}</button><button class="ghost icon" data-p="full" aria-label="Full screen" title="Full screen">${svgI('expand')}</button><button class="ghost icon" data-p="x" aria-label="Close" title="Close (Esc)">${svgI('x')}</button></div>
       <div class="p-slide">${body(slides[k])}</div>
       <div class="p-nav"><button class="ghost" data-p="prev" ${k ? '' : 'disabled'}>${svgI('left')}Back</button><div class="p-dots">${slides.map((_, i) => `<i class="${i === k ? 'on' : ''}"></i>`).join('')}</div><button data-p="next" ${k < slides.length - 1 ? '' : 'disabled'}>Next${svgI('right')}</button></div>`;
   };
-  const close = () => { removeEventListener('keydown', key, true); if (document.fullscreenElement) document.exitFullscreen?.(); box.remove() };
+  let auto = null;
+  const close = () => { clearInterval(auto); removeEventListener('keydown', key, true); if (document.fullscreenElement) document.exitFullscreen?.(); box.remove() };
   const move = d => { k = Math.max(0, Math.min(slides.length - 1, k + d)); draw() };
   const key = e => { if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); move(1) } else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); move(-1) } else if (e.key === 'Escape') { e.preventDefault(); close() } else return; e.stopImmediatePropagation() };
-  box.onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; const a = b.dataset.p; if (a === 'x') close(); if (a === 'prev') move(-1); if (a === 'next') move(1); if (a === 'full') document.fullscreenElement ? document.exitFullscreen?.() : box.requestFullscreen?.().catch(() => {}) };
+  box.onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; const a = b.dataset.p; if (a === 'x') close(); if (a === 'prev') move(-1); if (a === 'next') move(1); if (a === 'auto') { if (auto) { clearInterval(auto); auto = null } else auto = setInterval(() => { k = (k + 1) % slides.length; draw() }, 8000); draw() } if (a === 'full') document.fullscreenElement ? document.exitFullscreen?.() : box.requestFullscreen?.().catch(() => {}) };
   let sx = null; box.addEventListener('touchstart', e => sx = e.touches[0].clientX, {passive:true}); box.addEventListener('touchend', e => { if (sx === null) return; const d = e.changedTouches[0].clientX - sx; if (Math.abs(d) > 50) move(d < 0 ? 1 : -1); sx = null });
   addEventListener('keydown', key, true);
   document.body.append(box); draw();
@@ -446,6 +485,7 @@ function palette() {
     {g:'Actions', label:'Keyboard shortcuts', icon:'key', run:shortcuts},
     {g:'Actions', label:"What's new", icon:'gift', run:whatsNew},
     ...surveys.map(s => ({g:'Survey results', label:s.title + (s.archived ? ' (archived)' : ''), icon:'chart', run:() => openResults(s.id)})),
+    ...(window.PALETTE_EXTRA || []).filter(i => !i.when || i.when()),
     {g:'Actions', label:'Log out', icon:'Log out', run:() => goPage('Log out')}
   ];
   const m = modal('Search', `<label class="searchbox big">${svgI('search')}<input id="ck" placeholder="Search pages, surveys, actions or a sheet ID" autocomplete="off" autofocus aria-label="Search"></label><ul id="ckl" class="cklist" role="listbox"></ul><p class="muted ckhelp"><small>↑ ↓ to move · Enter to open · Esc to close</small></p>`, 'cmdk');
@@ -507,7 +547,7 @@ function chrome() {
 }
 
 /* ---------- Start the app (moved here from features.js so every module above is in place first) ---------- */
-start().then(() => {
+window.bootApp = () => start().then(() => {
   if (typeof me === 'undefined' || !me) return;
   refreshOutbox(); flushOutbox(); chrome();
   if ((+localStorage.getItem('seenVersion') || 0) < APP_VERSION) setTimeout(whatsNew, 900);

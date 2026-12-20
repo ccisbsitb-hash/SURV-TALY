@@ -215,3 +215,181 @@ Just upload the new files. A "What's new" window appears once on each device.
 - The new Filipino wording was written by an AI; please have a Filipino-speaking staff member check it.
 
 For developers: the new code is in `www/ux.js`, loaded last; it also starts the app (this line moved there from `features.js`). The service worker cache is now `survey-tally-v17`.
+
+## What's new in version 18
+
+No database update is needed: everything uses the tables you already have.
+
+**Missing sheets** (Verify page, or Ctrl+K > *Missing sheets*): enter the sheet ID prefix and the range of numbers you printed (for example `Purok1-` from 1 to 100). The app shows how many were scanned, how many are still missing (as short ranges such as *Purok1-012 to Purok1-020*, with a Copy button), and which sheets were only partly scanned. Tap a partly scanned sheet to open it in Verify. It checks up to 3,000 sheets at a time and remembers what you last entered.
+
+**Results > Periods**: compare two time periods side by side: the last 7 days vs the 7 days before, the last 30 days vs the 30 before, this month vs last month, or your own dates. Each question shows A and B as paired bars, and a *Biggest changes* list shows answers that moved by 5 points or more. It follows the source filter (paper or online), and warns when either period has too few answers to trust.
+
+**Target forecast**: surveys with a target show the current pace (answers a day over the last 14 days) and the date the target should be reached. A message appears once when a survey reaches its target.
+
+**Pinned surveys**: tap the pin on a survey card (Dashboard or Surveys) to keep it at the top.
+
+**Saved views** (Results > Filters): save the current survey, dates, source and answer filter under a name, and open it again later with one tap.
+
+**Question editor**
+- **Undo and redo** (buttons, or Ctrl+Z / Ctrl+Y) for every change in the visual editor.
+- **Question library**: save any question to your library and add it to other surveys later, including several at once.
+
+**Team announcement** (admins only): post a short message on top of everyone's Dashboard, such as a field schedule. Anyone can hide it on their phone; a new announcement shows again. Posting and removing are recorded in Activity. It is saved in the `app_settings` table added in version 7.
+
+**Present**: the new *Auto* button moves to the next question every 8 seconds, for a screen left running at an assembly.
+
+**Print insights**: Results > Insights > *Print* prints the insight numbers and tables on paper without the charts.
+
+Pins, saved views and the question library are kept on each phone or computer, not shared between users.
+
+For developers: the new code is in `www/more.js`, loaded after `ux.js`; it now starts the app with `bootApp()`. The service worker cache is now `survey-tally-v18`.
+
+## What's new in version 19 (50 new features)
+
+No database update is needed. Everything uses the tables you already have. Things that only help one person (notes, tags, starred quotes, to-do list) are kept on that phone or computer; Settings > This device moves them to a new one.
+
+**Dashboard**
+1. **Activity calendar**: one square per day for the last 12 weeks; darker means more sheets.
+2. **Streak**: how many days in a row at least one sheet was saved.
+3. **Top this week**: who scanned or checked the most sheets in the last 7 days.
+4. **Needs attention**: active surveys with no new answers for a week.
+5. **Continue where you left off**: the surveys you last opened in Results.
+6. **Quick report: today**: copies a short report for your group chat.
+7. **Quick report: this week**: the same for the last 7 days.
+8. **To-do list**: tick off tasks such as "Print 50 sheets for Purok 2".
+9. **Tip of the day**.
+10. **Confetti** the first time a survey reaches its target (not shown when Settings > Animations is off).
+
+**Tools** (Dashboard > Tools, or Ctrl+K)
+11. **Sample size calculator**: how many people to ask for ±3%, ±5%, ±7% or ±10%.
+12. **Household picker**: picks houses at random, or every k-th house, then copy or print the list.
+13. **Help**: answers to common questions, with search.
+14. **Recent messages**: every message the app showed, in case one disappeared too fast.
+
+**Surveys page and question editor**
+15. **Private notes** on each survey (More… > Notes).
+16. **Colour tags** such as "Health" or "2026" (More… > Tag).
+17. **Filter by tag** above the survey list.
+18. **Export questionnaire**: a `.survey.json` file another barangay can import.
+19. **Import a questionnaire file** into the new-survey form.
+20. **Interviewer script**: a printable read-aloud version with a greeting, skip instructions and tick boxes.
+21. **Answering time**: the editor shows about how many minutes the survey takes.
+22. **Repeated question warning**.
+23. **Long question warning** (over 25 words).
+24. **Ready-made choices** for "One answer" and "Several answers" questions: How often, Satisfaction, Quality, Importance and more. Undo works.
+
+**Scanning and checking**
+25. **Scan speed**: sheets saved this session, the minutes spent, and sheets per hour (shown after 5 minutes).
+26. **Cheers** at 10, 25, 50, 100 sheets in a session.
+27. **Recent look-ups** on the Verify page.
+28. **Find possible double scans**: paper sheets with exactly the same answers under different IDs.
+29. **Random spot-check**: picks 5 sheets to compare with the paper.
+30. **Print the missing list** (Verify > Missing sheets).
+
+**Results**
+31. **Comments tab**: every written answer in one place.
+32. **Search written answers**, with the words highlighted.
+33. **Star the best quotes** and show starred only.
+34. **Copy starred quotes** for a report or post.
+35. **Scores tab**: every rating and agree/disagree question as a score from 0 to 100.
+36. **Good / Fair / Needs work** label on each score (75+, 50 to 74, below 50).
+37. **Improve these first**: the lowest scores.
+38. **Groups tab**: how each group (for example each age group) answered every other question.
+39. **Copy tables for Excel** (Export and tools).
+40. **Copy one question's table** (Copy button on each question in Summary).
+41. **Jump to question** in long surveys.
+42. **Filter chips**: shows which filters are on; tap one to remove it, or Clear all.
+43. **[ and ] keys** switch to the previous or next survey.
+
+**Team and account**
+44. **Users: sheets this week** for each person.
+45. **Users: inactive people**: encoders and admins with no sheets in 30 days.
+46. **Activity: filter by person**.
+47. **Account: My work**: your total sheets, last 7 days, best day and streak.
+
+**This device and the whole app**
+48. **Export and import device data** (Settings > This device): pins, saved views, notes, tags, starred quotes, to-do list, question library and settings.
+49. **Text size shortcuts**: Alt + and Alt − (also "Bigger text" / "Smaller text" in Ctrl+K). The amount of storage the app uses is shown under This device.
+50. **Back to top button** on long pages.
+
+For developers: the new code is in `www/plus.js`, loaded after `more.js`; it now starts the app with `bootApp()`. `APP_VERSION` in `ux.js` is now a `let` so later modules can raise it. User-written text (notes, tags, written answers, to-do items) carries `data-notr` so the Filipino translator leaves it alone. The service worker cache is now `survey-tally-v19`.
+
+## What's new in version 20 (60 new features)
+
+No database update is needed. The team daily goal is saved as one more row (`daily_goal`) in the `app_settings` table from version 7; only admins can change it. Everything else uses existing data or is kept on the device (and moves with Settings > This device > Export my device data).
+
+**Dashboard**
+1. **New since your last visit**: how many answer sheets came in since you last opened the app.
+2. **Last 7 days vs the week before**, with the busiest survey.
+3. **Team goal for today**: admins set how many sheets the team should save each day; everyone sees the progress.
+4. **Goal reached** message and confetti, once a day.
+5. **Today by hour**: when today's sheets came in.
+6. **Closing soon**: surveys whose closing date is within 14 days.
+7. **Quote of the week**: one of your starred written answers.
+8. **Customise the dashboard**: choose which cards to show.
+
+**Surveys page and question editor**
+9. **Sort surveys**: pinned first, newest, oldest, A to Z, or most answers.
+10. **Compact list** of surveys.
+11. **Copy questions as text** (More…), ready to paste into Messenger or Word.
+12. **Ready check** (More…): 10 checks before you print or share, with tips.
+13. **Read aloud** (More…): the phone reads the questions, to check how they sound.
+14. **Copy a question from another survey** in the editor.
+15. **Find a question** in long surveys.
+16. **Drafts saved as you type**: a new survey you did not save can be restored.
+17. **Warning before leaving** a survey with unsaved changes.
+
+**Scanning and checking**
+18. **Copy this session's sheet list** on the Scan page.
+19. **Break reminder** every 45 minutes of scanning.
+20. **Previous / next sheet** buttons after a look-up on the Verify page.
+21. **Copy the sheet ID**.
+22. **Open in Results**: jumps to the sheet in its survey's responses.
+23. **Compare two sheets** side by side; different answers are highlighted.
+24. **Compare** button for each group found by "Find possible double scans".
+
+**Results**
+25. **Findings tab**: the results written in plain sentences.
+26. **Most people** label on answers chosen by more than half.
+27. **Popular combinations** for "several answers" questions.
+28. **Copy findings**.
+29. **Print findings**.
+30. **Read findings aloud**.
+31. **My analysis notes** for each survey, printed with the findings.
+32. **Sheets tab**: read the answer sheets one by one.
+33. **← and → keys** to flip through sheets.
+34. **Go to sheet ID** in the Sheets tab.
+35. **Side by side tab**: compare two surveys that ask the same questions (for example this year and last year).
+36. **Score difference** between the two surveys.
+37. **Comment mood**: each written answer is marked Complaint, Suggestion, Positive or Other (by keywords, English and Filipino).
+38. **Filter comments by mood**.
+39. **Longest comments first**.
+40. **Download comments (CSV)** with their mood.
+41. **Score change in the last 30 days**.
+42. **Weekly scores** for the last 8 weeks.
+43. **Download scores (CSV)**.
+44. **Print scores**.
+45. **Download groups (CSV)**.
+46. **Print groups**.
+47. **Remembers your last Results tab**.
+48. **Focus button** on the Results page.
+
+**Team and account**
+49. **Users: download the list (CSV)** with sheets in the last 7 days.
+50. **Users: copy all emails**.
+51. **Activity grouped by day** (Today, Yesterday, dates).
+52. **Activity summary**: the most common kinds of change.
+53. **Deletions highlighted** in the activity log.
+54. **Account: last sign-in** and account start date.
+
+**Everywhere**
+55. **Focus mode** (Alt+F): hides the menu for more room.
+56. **Quick to-do** (Alt+N) from any page.
+57. **Reopens on your last page** when you come back.
+58. **Switch language** from Ctrl+K.
+59. **Change colour, high contrast and spacing** from Ctrl+K.
+60. **Updated keyboard shortcut list** (press ?).
+
+Note: comment moods are a simple keyword guess, not real understanding; read the comments themselves before drawing conclusions.
+
+For developers: the new code is in `www/pro.js`, loaded after `plus.js`; it now starts the app with `bootApp()`. The service worker cache is now `survey-tally-v20`.

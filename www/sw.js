@@ -1,7 +1,7 @@
 // Lets the website be installed on a phone and open even with no signal.
 // Your data is never cached here: only the app's own files and its libraries.
-const V = 'survey-tally-v17';
-const CORE = ['./', 'index.html', 'style.css', 'scanlib.js', 'app.js', 'i18n.js', 'scan.js', 'share.js', 'extras.js', 'tools.js', 'queue.js', 'settings.js', 'features.js', 'ux.js', 'config.js', 'logo.png', 'manifest.webmanifest'];
+const V = 'survey-tally-v20';
+const CORE = ['./', 'index.html', 'style.css', 'scanlib.js', 'app.js', 'i18n.js', 'scan.js', 'share.js', 'extras.js', 'tools.js', 'queue.js', 'settings.js', 'features.js', 'ux.js', 'more.js', 'plus.js', 'pro.js', 'config.js', 'logo.png', 'manifest.webmanifest'];
 const CDN = ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js', 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'];
 const LIBS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => Promise.all([...CORE, ...CDN].map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting())));
